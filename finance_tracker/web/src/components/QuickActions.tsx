@@ -6,6 +6,7 @@ import clsx from 'clsx'
 import { api } from '../lib/api'
 import { useBankConnections, useDemo, useIBKR, useRefresh } from '../lib/hooks'
 import type { SyncResult } from '../lib/types'
+import { trackSync, useSyncBusy } from '../lib/syncing'
 import { useTxEditor } from './TxEditor'
 import { Spinner, useToast } from './ui'
 import { Icon } from './Icon'
@@ -33,7 +34,7 @@ export function useAutoSync() {
     let alive = true
     const run = () => {
       if (document.visibilityState !== 'visible') return
-      api.post<SyncResult>('/sync', { auto: true }).then((r) => {
+      trackSync('all', api.post<SyncResult>('/sync', { auto: true })).then((r) => {
         if (!alive || r.skipped) return
         refresh(); qc.invalidateQueries({ queryKey: ['bank-connections'] })
         const moved = r.balances ?? []
@@ -66,7 +67,8 @@ function useQuickActions(after?: () => void) {
   const toast = useToast()
   const refresh = useRefresh()
   const { data: conns, refetch } = useBankConnections()
-  const [syncing, setSyncing] = useState(false)
+  // Shared: an auto sync or one started from the other menu shows here too.
+  const syncing = useSyncBusy('all')
   const connected = (conns ?? []).filter((c) => c.status === 'authorized')
   const last = connected.flatMap((c) => (c.accounts ?? []).map((a) => a.last_synced_at)).filter(Boolean).sort().pop()
   const { data: ib } = useIBKR()
@@ -76,13 +78,13 @@ function useQuickActions(after?: () => void) {
   const sync = async () => {
     if (!connected.length && !ibkr) {
       // No bank or broker yet: still revalue crypto, then offer to connect.
-      try { await api.post('/sync', {}) } catch { /* nothing to sync */ }
+      try { await trackSync('all', api.post('/sync', {})) } catch { /* nothing to sync */ }
       refresh()
       return nav('/settings/banks')
     }
-    setSyncing(true)
+    if (syncing) return
     try {
-      const r = await api.post<SyncResult>('/sync', {})
+      const r = await trackSync('all', api.post<SyncResult>('/sync', {}))
       const moved = r.balances ?? []
       const parts = [
         r.bank ? `${r.bank.new} new from the bank` : '',
@@ -97,8 +99,6 @@ function useQuickActions(after?: () => void) {
       else if ((r.ibkr?.new ?? 0) > 0 || (r.ibkr?.mismatches ?? 0) > 0) nav('/wealth/investments')
     } catch (e) {
       toast((e as Error).message, 'bad')
-    } finally {
-      setSyncing(false)
     }
   }
   const then = (f: () => void) => () => { after?.(); f() }

@@ -4,6 +4,7 @@ import { api } from '../../lib/api'
 import { useBankConnections, useInbox, useRefresh } from '../../lib/hooks'
 import { useCats } from '../../lib/categories'
 import { dayLabel, eurc } from '../../lib/format'
+import { trackSync, useSyncBusy } from '../../lib/syncing'
 import type { BankSyncResult, CommitResult, InboxRow } from '../../lib/types'
 import { Empty, ErrorBox, Field, Loading, NumberInput, Segmented, Sheet, Spinner, useToast } from '../../components/ui'
 import { AccountSelect, CategoryPicker, MerchantInput, NoteInput, TagInput, TRANSFER_FROM_KINDS, TRANSFER_TO_KINDS } from '../../components/pickers'
@@ -21,7 +22,7 @@ export function Inbox() {
   const { data, isLoading, error } = useInbox(view)
   const refresh = useRefresh()
   const toast = useToast()
-  const [syncing, setSyncing] = useState(false)
+  const syncing = useSyncBusy('banks')
   const [busy, setBusy] = useState(false)
   const [edit, setEdit] = useState<InboxRow | null>(null)
   const { data: conns } = useBankConnections()
@@ -37,16 +38,14 @@ export function Inbox() {
   }, [data])
 
   const sync = async (days?: number) => {
-    setSyncing(true)
+    if (syncing) return
     try {
-      const r = await api.post<BankSyncResult>('/bank/sync', {}, days ? { days } : undefined)
+      const r = await trackSync('banks', api.post<BankSyncResult>('/bank/sync', {}, days ? { days } : undefined))
       const failed = r.accounts.filter((a) => a.error || a.skipped)
       toast(`${r.new} new · ${r.auto_linked} linked${r.merged ? ` · ${mergedText(r.merged)}` : ''} · ${r.fetched} fetched${failed.length ? ` · ${failed.length} account(s) need attention` : ''}`, failed.length ? 'bad' : 'good')
       refresh()
     } catch (e) {
       toast((e as Error).message, 'bad')
-    } finally {
-      setSyncing(false)
     }
   }
   const commit = async (ids: number[]) => {

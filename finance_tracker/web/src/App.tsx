@@ -11,6 +11,7 @@ import { SITEMAP } from './lib/sitemap'
 import { useExitDemo } from './components/ExitDemo'
 import { NotificationsButton } from './components/Notifications'
 import { QuickActionsButton, useAutoSync } from './components/QuickActions'
+import { SyncIndicator } from './components/SyncIndicator'
 import { PullToRefresh } from './components/PullToRefresh'
 import { setUsageEnabled, startUsage, trackView } from './lib/usage'
 import { hue, Loading, ToastProvider } from './components/ui'
@@ -154,6 +155,7 @@ function Shell() {
   return (
     <div ref={shellRef} className={clsx('min-h-dvh transition-[padding]', collapsed ? 'sm:pl-16' : 'sm:pl-56')}>
       <PullToRefresh />
+      <SyncIndicator />
       {/* Desktop sidebar — collapses to an icon rail */}
       <aside className={clsx('fixed inset-y-0 left-0 z-30 hidden flex-col border-r border-line bg-surface transition-[width] sm:flex', collapsed ? 'w-16' : 'w-56')}>
         <div className={clsx('flex h-16 items-center', collapsed ? 'justify-center' : 'justify-between pl-4 pr-2')}>

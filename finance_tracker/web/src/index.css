@@ -245,3 +245,7 @@ body { -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
 /* Fun facts: a new "did you know?" line fades in. */
 @keyframes fadein { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 
+
+/* Sync in progress: a short segment sweeps across the top bar (SyncIndicator). */
+@keyframes sync-sweep { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+@utility sync-bar { animation: sync-sweep 1.2s ease-in-out infinite; @media (prefers-reduced-motion: reduce) { animation: none; width: 100%; opacity: 0.6; } }

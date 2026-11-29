@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.6.0 — A progress bar shows while your banks are syncing
+
+### Every page
+- **You can see a sync running.** While banks, IBKR or crypto sync, a thin bar moves across the top of the screen, and a small "Syncing your accounts…" note shows under the header on a phone (bottom right on a computer). The note goes away when the sync is done. This includes the automatic sync when you open the app, which used to run without any sign.
+- **One sync at a time.** While a sync runs, the Sync buttons on Home, the "+" menu, Ledger → Bank inbox and Investments → IBKR show a spinner and wait, so a second tap no longer starts a second sync. An IBKR-only sync doesn't hold up the bank inbox's buttons.
+
 ## 3.5.0 — The dip chart zooms to 3M, 6M, 1Y or 3Y; short periods show which months each employer paid
 
 ### Wealth → Investments → Dip plan

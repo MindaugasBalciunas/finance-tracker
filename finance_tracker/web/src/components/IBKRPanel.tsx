@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { api } from '../lib/api'
+import { trackSync, useSyncBusy } from '../lib/syncing'
 import { useAccounts, useIBKR } from '../lib/hooks'
 import type { IBKROrder, IBKRReport } from '../lib/types'
 import { eur, shortDate } from '../lib/format'
@@ -98,6 +99,7 @@ export function IBKRPanel() {
   const qc = useQueryClient()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
+  const syncing = useSyncBusy('ibkr') // an auto sync or the Sync tile includes IBKR
   // null = every trade not yet in the app (the usual choice); a set once you untick one.
   const [chosen, setChosen] = useState<Set<string> | null>(null)
   const [showRecorded, setShowRecorded] = useState(false)
@@ -113,9 +115,10 @@ export function IBKRPanel() {
   const r = data.report
   const reload = () => { for (const k of ['ibkr', 'portfolio', 'trades', 'accounts', 'overview', 'nw-history', 'balances']) qc.invalidateQueries({ queryKey: [k] }) }
   const sync = async () => {
+    if (syncing) return
     setBusy(true)
     try {
-      const x = await api.post<IBKRReport>('/ibkr/sync', {})
+      const x = await trackSync('ibkr', api.post<IBKRReport>('/ibkr/sync', {}))
       toast(`IBKR ${eur(x.net_liquidation)}${x.new ? ` · ${x.new} trade${x.new === 1 ? '' : 's'} to add` : ''}${x.mismatches ? ` · ${x.mismatches} position${x.mismatches === 1 ? '' : 's'} differ` : ''}`, x.mismatches ? 'bad' : 'good')
       setChosen(null)
       reload()
@@ -136,7 +139,7 @@ export function IBKRPanel() {
   const diff = r?.app_balance != null ? r.net_liquidation - r.app_balance : null
   return (
     <Card icon="trend" color="var(--hue-invest)" title={<span className="flex items-center gap-2">Interactive Brokers <span className="rounded-full bg-good/15 px-1.5 text-[10px] font-medium text-good">read-only</span></span>}
-      action={<button className="btn-outline h-8 px-2.5 text-xs" onClick={sync} disabled={busy}>{busy ? <Spinner className="h-4 w-4" /> : <Icon name="refresh" size={14} />}Sync</button>}>
+      action={<button className="btn-outline h-8 px-2.5 text-xs" onClick={sync} disabled={busy || syncing}>{busy || syncing ? <Spinner className="h-4 w-4" /> : <Icon name="refresh" size={14} />}Sync</button>}>
       {data.status.last_error && <div className="mb-2 rounded-lg bg-bad/10 px-3 py-2 text-xs text-bad">{data.status.last_error}</div>}
       {!r ? <div className="text-sm text-muted">Not synced yet — press Sync to read the account.</div> : (
         <div className="space-y-4">
