@@ -18,6 +18,7 @@ for _ in $(seq 60); do curl -sf http://127.0.0.1:8080/api/health >/dev/null && b
 mkdir -p "$T/html" "$T/logs"
 echo '<!doctype html><title>app</title>' > "$T/html/index.html"
 echo '{}' > "$T/html/manifest.webmanifest"
+cp "$HERE/web/public/favicon.ico" "$T/html/favicon.ico"
 printf 'admin:%s\n' "$(openssl passwd -apr1 secret)" > "$T/htpasswd"
 printf 'satisfy any;\nauth_basic "Finance Tracker";\nauth_basic_user_file %s;\nauth_request /_gate;\n' "$T/htpasswd" > "$T/auth.conf"
 printf 'auth_request /_gate_open;\n' > "$T/auth-open.conf"
