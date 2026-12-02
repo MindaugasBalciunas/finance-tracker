@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.6.1 — Claude shows the app's logo for the Finance Tracker connector
+
+### Connecting an AI app
+- **The connector has the app's logo.** Claude showed your domain host's logo (iv.lt) for the connector, because the app had no `/favicon.ico` and the icon was looked up on the parent domain. The app now serves its logo there, and also sends it with the MCP server's details and its sign-in metadata. Remove and re-add the connector in Claude if the old icon stays.
 ## 3.6.0 — A progress bar shows while your banks are syncing
 
 ### Every page

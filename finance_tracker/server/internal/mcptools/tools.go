@@ -8,6 +8,8 @@ package mcptools
 import (
 	"bytes"
 	"context"
+	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -345,12 +347,20 @@ func getGoal(call Caller, id int64) (map[string]any, error) {
 var WriteTools = []string{"create_transaction", "update_transaction", "save_rule", "delete_rule", "rename_tag", "update_inbox_row", "save_budget", "delete_budget",
 	"update_plan_settings", "tag_trip", "save_recurring", "delete_recurring", "save_goal", "fund_goals", "remember", "set_trip_dates", "log_decision"}
 
+// appIcon is the app's logo (a copy of web/public/favicon.svg), sent as the
+// server's icon so an AI app shows it for the connector.
+//
+//go:embed icon.svg
+var appIcon []byte
+
 // New is every tool, the shared instructions and the ready-made analyses
 // (prompts) over call. The stdio server passes an HTTP client of the API;
 // the app's own remote endpoint (/mcp) calls its routes in process with
 // the connected app's token, under the same token scope.
 func New(call Caller) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "finance-tracker", Version: "2.30.0"}, &mcp.ServerOptions{Instructions: instructions})
+	s := mcp.NewServer(&mcp.Implementation{Name: "finance-tracker", Title: "Finance Tracker", Version: "2.30.0",
+		Icons: []mcp.Icon{{Source: "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(appIcon), MIMEType: "image/svg+xml", Sizes: []string{"any"}}}},
+		&mcp.ServerOptions{Instructions: instructions})
 
 	mcp.AddTool(s, &mcp.Tool{Name: "get_user_context", Description: "The owner's own brief (who they are, framework, standing rules, how to advise them) plus decisions they asked to remember. Call FIRST and follow it."},
 		func(ctx context.Context, r *mcp.CallToolRequest, _ none) (*mcp.CallToolResult, any, error) {

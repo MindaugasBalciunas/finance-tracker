@@ -34,7 +34,7 @@ func (s *Server) mcpRoutes() {
 	prm := func(w http.ResponseWriter, r *http.Request) (any, error) {
 		b := s.publicBase(r)
 		return map[string]any{"resource": b + "/mcp", "authorization_servers": []string{b}, "scopes_supported": []string{"read", "write"},
-			"bearer_methods_supported": []string{"header"}, "resource_name": "Finance Tracker"}, nil
+			"bearer_methods_supported": []string{"header"}, "resource_name": "Finance Tracker", "logo_uri": b + "/icon-192.png"}, nil
 	}
 	s.handle("GET /.well-known/oauth-protected-resource", prm)
 	s.handle("GET /.well-known/oauth-protected-resource/mcp", prm)

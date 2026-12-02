@@ -93,7 +93,7 @@ func TestMCPConnector(t *testing.T) {
 	json.Unmarshal(b, &prm)
 	_, _, b = raw("GET", "/.well-known/oauth-authorization-server", "", nil)
 	json.Unmarshal(b, &asm)
-	if prm["resource"] != "https://budget.example/mcp" || asm["token_endpoint"] != "https://budget.example/oauth/token" || asm["authorization_endpoint"] != "https://budget.example/oauth/authorize" {
+	if prm["resource"] != "https://budget.example/mcp" || prm["logo_uri"] != "https://budget.example/icon-192.png" || asm["token_endpoint"] != "https://budget.example/oauth/token" || asm["authorization_endpoint"] != "https://budget.example/oauth/authorize" {
 		t.Fatalf("metadata %v %v", prm, asm)
 	}
 
@@ -196,6 +196,10 @@ func TestMCPConnector(t *testing.T) {
 	cs, err := mcpSession(t, root, ro["access_token"].(string))
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The connector shows the app's logo, not the domain's.
+	if info := cs.InitializeResult().ServerInfo; info.Title != "Finance Tracker" || len(info.Icons) != 1 || !strings.HasPrefix(info.Icons[0].Source, "data:image/svg+xml;base64,") {
+		t.Errorf("server info %+v", info)
 	}
 	names := toolNames(t, cs)
 	if !slices.Contains(names, "search_transactions") || !slices.Contains(names, "ibkr_live") || slices.Contains(names, "create_transaction") || slices.Contains(names, "remember") {

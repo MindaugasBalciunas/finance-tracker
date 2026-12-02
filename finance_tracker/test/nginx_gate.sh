@@ -49,6 +49,7 @@ echo "— no PIN, no passkey: the web password guards everything"
 expect 401 "app without password" $B/
 expect 200 "app with password" -u admin:secret $B/
 expect 200 "icons stay public" $B/manifest.webmanifest
+expect 200 "favicon.ico is public (connector icon)" $B/favicon.ico
 curl -s -D - -o /dev/null $B/ | grep -qi '^www-authenticate: basic' && echo "ok   browser is asked for the password" || { echo "FAIL no Basic challenge"; fail=1; }
 
 echo "— PIN set, still no passkey: unchanged"
