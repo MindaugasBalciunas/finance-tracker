@@ -31,7 +31,7 @@ func arr(d string) map[string]any {
 // writeTools change data; the system prompt requires explicit confirmation.
 var writeTools = map[string]bool{"remember": true, "create_transaction": true, "update_transaction": true, "add_rule": true, "delete_rule": true,
 	"rename_tag": true, "update_inbox_row": true, "add_recurring": true, "save_budget": true, "delete_budget": true, "update_plan_settings": true, "tag_trip": true, "save_goal": true, "fund_goals": true, "set_trip_dates": true,
-	"log_decision": true}
+	"log_decision": true, "save_planned_item": true, "delete_planned_item": true}
 
 func toolDefs() []tool {
 	date := "YYYY-MM-DD"
@@ -137,6 +137,12 @@ func toolDefs() []tool {
 				"note": str("optional"), "url": str("https link, optional"), "status": str("active | bought | dropped"), "tag": str("trip:<name> for a planned trip"),
 				"funding_line_id": num("budget line id whose fund pays for it (Travel for a trip); 0 = from the month's left over"),
 				"priority_ids":    map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "goal ids first to last, to reorder"}})},
+		{Name: "get_planned_items", Description: "Planned one-off expenses (a present, the car service, a trip's balance), each on the budget line that pays it: date, amount, label, status (planned | matched | skipped), matched payments and what they came to (actual). A planned one raises its monthly line's limit that month; on a fund line it is spent from the fund. candidates: payments that look like a planned one paid, waiting for the owner's confirmation.", InputSchema: obj(map[string]any{})},
+		{Name: "save_planned_item", Description: "Add a planned one-off expense on a budget line (no id: line_id, date, amount, label — e.g. Christmas present €430 on Dating in December) or change one (only fields given change). recurrence yearly brings it back each year. status skipped drops it this time (its limit goes back to the line's base), planned plans it again; match_tx_ids confirms the payments that paid it. ONLY after approval.",
+			InputSchema: obj(map[string]any{"id": num("planned expense id; omit to add"), "line_id": num("budget line id (get_budget_status)"), "date": str("YYYY-MM-DD, or YYYY-MM"), "amount": num("EUR"), "label": str("what it is"),
+				"category": str("optional category id, for matching"), "tags": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "optional tags, for matching"}, "merchant": str("optional, for matching"),
+				"recurrence": str("none | yearly"), "status": str("skipped | planned"), "match_tx_ids": map[string]any{"type": "array", "items": map[string]any{"type": "number"}, "description": "transaction ids that paid it"}})},
+		{Name: "delete_planned_item", Description: "Remove a planned one-off expense for good (by id); to drop it only this time, save it with status skipped. ONLY after approval.", InputSchema: obj(map[string]any{"id": num("planned expense id")}, "id")},
 		{Name: "fund_goals", Description: "Put a finished month's left over into goals. Without allocations, uses the suggested split (priority order). ONLY after approval.",
 			InputSchema: obj(map[string]any{"month": str("YYYY-MM, a finished month"), "allocations": map[string]any{"type": "array", "items": obj(map[string]any{"goal_id": num("goal id"), "amount": num("EUR")})}}, "month")},
 		{Name: "delete_rule", Description: "Delete a rule by id. ONLY after approval.", InputSchema: obj(map[string]any{"id": num("rule id")}, "id")},

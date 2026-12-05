@@ -203,6 +203,24 @@ type goalArgs struct {
 	PriorityIDs []int64  `json:"priority_ids,omitempty" jsonschema:"goal ids first to last, to reorder"`
 }
 
+type idArgs struct {
+	ID int64 `json:"id" jsonschema:"the id"`
+}
+
+type plannedArgs struct {
+	ID         int64    `json:"id,omitempty" jsonschema:"planned expense id; omit to add"`
+	LineID     *int64   `json:"line_id,omitempty" jsonschema:"budget line id that pays it (get_budget_status)"`
+	Date       *string  `json:"date,omitempty" jsonschema:"YYYY-MM-DD, or YYYY-MM if the day isn't known"`
+	Amount     *float64 `json:"amount,omitempty" jsonschema:"EUR"`
+	Label      *string  `json:"label,omitempty" jsonschema:"e.g. Christmas present for Kristina"`
+	Category   *string  `json:"category,omitempty" jsonschema:"optional category id, for matching"`
+	Tags       []string `json:"tags,omitempty" jsonschema:"optional tags, for matching"`
+	Merchant   *string  `json:"merchant,omitempty" jsonschema:"optional merchant, for matching"`
+	Recurrence *string  `json:"recurrence,omitempty" jsonschema:"none | yearly"`
+	Status     string   `json:"status,omitempty" jsonschema:"skipped to drop it this time, planned to plan it again"`
+	MatchTxIDs []int64  `json:"match_tx_ids,omitempty" jsonschema:"transaction ids that paid it (from get_planned_items candidates)"`
+}
+
 type fundArgs struct {
 	Month       string `json:"month" jsonschema:"YYYY-MM, a finished month"`
 	Allocations []struct {
@@ -325,6 +343,25 @@ func getTx(call Caller, id int64) (map[string]any, error) {
 }
 
 // getGoal is one goal as the wish list shows it (there is no single-goal route).
+func getPlanned(call Caller, id int64) (map[string]any, error) {
+	b, err := call("GET", "/planned-items", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	var v struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return nil, err
+	}
+	for _, p := range v.Items {
+		if x, _ := p["id"].(float64); int64(x) == id {
+			return p, nil
+		}
+	}
+	return nil, fmt.Errorf("no planned expense %d", id)
+}
+
 func getGoal(call Caller, id int64) (map[string]any, error) {
 	b, err := call("GET", "/goals", nil, nil)
 	if err != nil {
@@ -347,7 +384,7 @@ func getGoal(call Caller, id int64) (map[string]any, error) {
 // WriteTools change data (their descriptions start with WRITES). A
 // read-only connection isn't offered them at all.
 var WriteTools = []string{"create_transaction", "update_transaction", "save_rule", "delete_rule", "rename_tag", "update_inbox_row", "save_budget", "delete_budget",
-	"update_plan_settings", "tag_trip", "save_recurring", "delete_recurring", "save_goal", "fund_goals", "remember", "set_trip_dates", "log_decision"}
+	"update_plan_settings", "tag_trip", "save_recurring", "delete_recurring", "save_goal", "fund_goals", "remember", "set_trip_dates", "log_decision", "save_planned_item", "delete_planned_item"}
 
 // appIcon is the app's logo (a copy of web/public/favicon.svg), sent as the
 // server's icon so an AI app shows it for the connector.
@@ -582,6 +619,57 @@ func New(call Caller) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "delete_recurring", Description: "WRITES — read-write token. Removes the owner's recurring item (by id); a detected one comes back unless hidden instead. Confirm first."},
 		func(ctx context.Context, r *mcp.CallToolRequest, a recurringArgs) (*mcp.CallToolResult, any, error) {
 			return text(call("DELETE", fmt.Sprintf("/recurring/%d", a.ID), nil, nil))
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "get_planned_items", Description: "Planned one-off expenses (a present, the car service, a trip's balance), each on the budget line that pays it: date, amount, label, status (planned | matched | skipped), the payments that matched it and what they came to (actual). A planned one raises its monthly line's limit that month; on a fund line it is spent from the fund. candidates are payments that look like a planned one paid (sure = one payment, merchant or tag agrees, within 2%), waiting for the owner's confirmation."},
+		func(ctx context.Context, r *mcp.CallToolRequest, a none) (*mcp.CallToolResult, any, error) {
+			return text(call("GET", "/planned-items", nil, nil))
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "save_planned_item", Description: "WRITES — read-write token. Adds a planned one-off expense on a budget line (no id: line_id, date, amount, label) or changes one (only the fields given change); status skipped drops it this time, planned plans it again; match_tx_ids (with id, alone — other fields are then ignored) confirms the payments that paid it (a yearly one then comes back next year at what it cost). Confirm first."},
+		func(ctx context.Context, r *mcp.CallToolRequest, a plannedArgs) (*mcp.CallToolResult, any, error) {
+			if a.ID > 0 && len(a.MatchTxIDs) > 0 {
+				return text(call("POST", fmt.Sprintf("/planned-items/%d/match", a.ID), nil, map[string]any{"tx_ids": a.MatchTxIDs}))
+			}
+			body := map[string]any{}
+			if a.ID > 0 {
+				cur, err := getPlanned(call, a.ID)
+				if err != nil {
+					return nil, nil, err
+				}
+				body = cur
+			}
+			for k, v := range map[string]*string{"date": a.Date, "label": a.Label, "category": a.Category, "merchant": a.Merchant, "recurrence": a.Recurrence} {
+				if v != nil {
+					body[k] = *v
+				}
+			}
+			if a.LineID != nil {
+				body["line_id"] = *a.LineID
+			}
+			if a.Amount != nil {
+				body["amount"] = *a.Amount
+			}
+			if a.Tags != nil {
+				body["tags"] = a.Tags
+			}
+			if a.ID == 0 {
+				return text(call("POST", "/planned-items", nil, body))
+			}
+			if len(body) > 0 && (a.Date != nil || a.Label != nil || a.Category != nil || a.Merchant != nil || a.Recurrence != nil || a.LineID != nil || a.Amount != nil || a.Tags != nil) {
+				if _, err := call("PUT", fmt.Sprintf("/planned-items/%d", a.ID), nil, body); err != nil {
+					return nil, nil, err
+				}
+			}
+			if a.Status != "" {
+				return text(call("POST", fmt.Sprintf("/planned-items/%d/status", a.ID), nil, map[string]any{"status": a.Status}))
+			}
+			return text(call("GET", "/planned-items", nil, nil))
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "delete_planned_item", Description: "WRITES — read-write token. Removes a planned one-off expense (by id) for good; to drop it only this time, save it with status skipped. Confirm first."},
+		func(ctx context.Context, r *mcp.CallToolRequest, a idArgs) (*mcp.CallToolResult, any, error) {
+			if a.ID <= 0 {
+				return nil, nil, fmt.Errorf("give the planned expense's id")
+			}
+			return text(call("DELETE", fmt.Sprintf("/planned-items/%d", a.ID), nil, nil))
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "get_goals", Description: "The wish list: goals in priority order (price, saved, remaining, ETA, per-month need for a target date) and the funding month — income, paid yourself first, spending, left over, available — with the suggested split. Each goal's held is the money set aside for it in a savings account; pots are those accounts with balance, set aside and free."},
 		func(ctx context.Context, r *mcp.CallToolRequest, a monthArgs) (*mcp.CallToolResult, any, error) {

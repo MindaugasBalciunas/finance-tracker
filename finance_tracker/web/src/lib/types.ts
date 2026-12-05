@@ -146,6 +146,20 @@ export interface PlanLine extends Budget {
   year?: { year: number; budget: number; spent: number; pace: number; projected: number; elapsed: number }
   fund_state?: { start_month: string; opening: number; contribution: number; spent: number; available: number; contributed: number; drawn: number }
   history: MonthCell[]; suggestion?: Suggestion
+  /** The month's planned one-offs (in budgeted for a monthly line). */
+  planned?: PlannedItem[] | null
+  /** A fund's planned one-offs ahead and what it must add a month for them. */
+  fund_need?: { upcoming: number; by: string; per_month: number; short: boolean }
+}
+/** plan.PlannedItem: a one-off expense planned on the line that pays it. */
+export interface PlannedItem {
+  id: number; line_id: number; line?: string; date: string; amount: number; label: string; category: string; tags: string[]; merchant: string
+  recurrence: 'none' | 'yearly'; status: 'planned' | 'matched' | 'skipped'; matched_tx_ids: number[]; actual?: number
+}
+/** GET /planned-items: every planned one-off, and payments that look like one paid. */
+export interface PlannedView {
+  items: PlannedItem[]
+  candidates: { item_id: number; tx_ids: number[]; total: number; txs: Tx[]; sure: boolean }[]
 }
 export interface PlanReport {
   month: string; months: string[]; income_base: number; income_base_source: string; income_actual: number; salary_note?: string
@@ -468,6 +482,8 @@ export type MonthReview = {
   top_expenses: Tx[]; commitments: CommitmentTotal[]; top_income: Tx[]; daily: { date: string; spent: number; in: number }[]; trend: Flow[]
   budget?: { over: LineBrief[] | null; within_count: number; lines: LineBrief[] | null; safe_to_spend: number }
   owed_to_you: number; checks: { level: 'warn' | 'info'; text: string; link: string }[]
+  /** The month's planned one-offs: planned, paid, plan − actual. */
+  planned?: { id: number; label: string; line: string; status: 'planned' | 'matched' | 'skipped'; plan: number; actual: number; diff: number }[] | null
 }
 
 // ── wealth: loans ──

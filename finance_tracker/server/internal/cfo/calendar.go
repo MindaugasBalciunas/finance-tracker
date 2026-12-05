@@ -3,10 +3,12 @@ package cfo
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"ft/internal/insights"
 	"ft/internal/ledger"
+	"ft/internal/merchant"
 	"ft/internal/money"
 	"ft/internal/plan"
 	"ft/internal/wealth"
@@ -20,7 +22,7 @@ import (
 
 type CalEvent struct {
 	Label  string      `json:"label"`
-	Kind   string      `json:"kind"`   // income | bill | transfer
+	Kind   string      `json:"kind"`   // income | bill | transfer | planned
 	Amount money.Cents `json:"amount"` // signed: + into cash, − out
 }
 
@@ -160,6 +162,58 @@ func CashFlowCalendar(d *sql.DB, now time.Time, days int) (*CashCalendar, error)
 			at = time.Date(t.Year(), t.Month()+1, 0, 23, 0, 0, 0, time.UTC)
 		}
 	}
+	// Planned one-offs of €250 or more on their dates (smaller ones are
+	// within the everyday pace already; a month-only one on the 15th). One
+	// that looks paid already — a payment waits to be confirmed as it — is
+	// in today's cash, so it isn't taken off again; and a recurring bill to
+	// the same shop near its date is the same payment.
+	if budgets, err := plan.List(d, false); err == nil {
+		lines := map[int64]plan.Budget{}
+		var items []plan.PlannedItem
+		for _, b := range budgets {
+			lines[b.ID] = b
+			items = append(items, b.PlannedItems...)
+		}
+		paid := map[int64]bool{}
+		for _, c := range plan.Candidates(items, lines, txs) {
+			paid[c.ItemID] = true
+		}
+		for _, p := range items {
+			if p.Status != "planned" || p.Amount < plan.OneOff || paid[p.ID] {
+				continue
+			}
+			k := p.Date
+			if len(k) == 7 {
+				k += "-15"
+			}
+			at, err := time.Parse("2006-01-02", k)
+			// Long past and never matched: forgotten, not still to pay.
+			if err != nil || at.After(end) || at.Before(today.AddDate(0, 0, -45)) {
+				continue
+			}
+			if !at.After(today) {
+				k = today.AddDate(0, 0, 1).Format("2006-01-02") // still to pay: tomorrow
+			}
+			if p.Merchant != "" {
+				m := merchant.Fold(p.Merchant)
+				for day, evs := range events {
+					dt, _ := time.Parse("2006-01-02", day)
+					if absDays(dt.Sub(at)) > 45 {
+						continue
+					}
+					kept := evs[:0]
+					for _, e := range evs {
+						if e.Kind == "bill" && strings.Contains(merchant.Fold(e.Label), m) {
+							continue
+						}
+						kept = append(kept, e)
+					}
+					events[day] = kept
+				}
+			}
+			events[k] = append(events[k], CalEvent{Label: p.Label + " (planned)", Kind: "planned", Amount: -p.Amount})
+		}
+	}
 	daily := max(0, f.Assumed.Everyday-smallBills) * 10 / 304 // a month is 30.4 days
 	cal := &CashCalendar{Start: f.Cash, Floor: f.Floor, Daily: daily, Days: []CalDay{}, Low: f.Cash, LowDate: today.Format("2006-01-02")}
 	bal := f.Cash
@@ -194,4 +248,12 @@ func CashFlowCalendar(d *sql.DB, now time.Time, days int) (*CashCalendar, error)
 		cal.Days = append(cal.Days, cd)
 	}
 	return cal, nil
+}
+
+func absDays(d time.Duration) int {
+	n := int(d.Hours() / 24)
+	if n < 0 {
+		return -n
+	}
+	return n
 }

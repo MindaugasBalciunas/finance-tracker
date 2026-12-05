@@ -506,3 +506,103 @@ func TestPlanForecastPutsATaxRefundInMay(t *testing.T) {
 		t.Errorf("refund in %q", where)
 	}
 }
+
+// Planned one-offs in the forecast: on a monthly line at full amount in
+// their month; on a fund on their date, with the fund's regular spending
+// lowered by a twelfth of them so the year's total stays the line's. The
+// cash calendar puts the big ones on their dates.
+func TestPlannedOneOffsInTheForecastAndCalendar(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	Bal(t, d, "swed", "2026-12-05", 9000)
+	dating := planLine(t, d, plan.Budget{Name: "Dating", Kind: "spending", Categories: []string{"dating"}, Amount: E(250)})
+	travel := planLine(t, d, plan.Budget{Name: "Travel", Kind: "spending", Categories: []string{"travel"}, Fund: true, StartMonth: "2026-11", Amount: E(650)})
+	for _, p := range []plan.PlannedItem{
+		{LineID: dating.ID, Date: "2027-03-20", Amount: E(150), Label: "Kristina's birthday"},
+		{LineID: travel.ID, Date: "2027-01-12", Amount: E(1526), Label: "Novaturas balance"},
+	} {
+		if err := plan.SavePlanned(d, &p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := cfo.PlanForecast(d, now, 6, nil, cfo.PlanOptions{NoUsage: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mar := lineIn(month(t, f, "2027-03"), "Dating"); mar.Amount != E(400) || mar.Source != "line + planned: Kristina's birthday" {
+		t.Errorf("march dating %+v", mar)
+	}
+	if feb := lineIn(month(t, f, "2027-02"), "Dating"); feb.Amount != E(250) {
+		t.Errorf("february dating %+v", feb)
+	}
+	regular := E(650) - E(1526)/12
+	if jan := lineIn(month(t, f, "2027-01"), "Travel"); jan.Amount != regular+E(1526) {
+		t.Errorf("january travel %+v, want %v", jan, regular+E(1526))
+	}
+	if feb := lineIn(month(t, f, "2027-02"), "Travel"); feb.Amount != regular {
+		t.Errorf("february travel %+v", feb)
+	}
+	cal, err := cfo.CashFlowCalendar(d, now, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen bool
+	for _, day := range cal.Days {
+		for _, e := range day.Events {
+			if e.Kind == "planned" {
+				seen = true
+				if day.Date != "2027-01-12" || e.Amount != -E(1526) {
+					t.Errorf("planned event %s %+v", day.Date, e)
+				}
+			}
+		}
+	}
+	if !seen {
+		t.Error("the €1,526 planned one-off is not on the calendar")
+	}
+}
+
+// A yearly line's planned one-off comes out in full in its month; a
+// planned one-off already paid but not yet confirmed isn't taken off the
+// calendar again; a fund paying a planned one-off and a linked goal counts
+// the money once — the planned one takes the fund first.
+func TestPlannedOneOffsAreCountedOnce(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	Bal(t, d, "swed", "2026-12-05", 9000)
+	car := planLine(t, d, plan.Budget{Name: "Car", Kind: "spending", Categories: []string{"transport"}, Period: "yearly", Amount: E(1200)})
+	plan.SavePlanned(d, &plan.PlannedItem{LineID: car.ID, Date: "2027-03-14", Amount: E(525), Label: "Service"})
+	f, _ := cfo.PlanForecast(d, now, 6, nil, cfo.PlanOptions{NoUsage: true})
+	if mar := lineIn(month(t, f, "2027-03"), "Car"); mar.Amount != E(100+525) {
+		t.Errorf("yearly line in march %+v", mar)
+	}
+
+	travel := planLine(t, d, plan.Budget{Name: "Travel", Kind: "spending", Categories: []string{"travel"}, Fund: true, StartMonth: "2026-11", Amount: E(650)})
+	plan.SavePlanned(d, &plan.PlannedItem{LineID: travel.ID, Date: "2026-12-04", Amount: E(800), Label: "Flights", Tags: []string{"trip:ski"}})
+	Tx(t, d, ledger.Tx{Date: "2026-12-03", Amount: E(800), Category: "travel", Tags: []string{"trip:ski"}, AccountID: "swed"})
+	cal, err := cfo.CashFlowCalendar(d, now, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, day := range cal.Days {
+		for _, e := range day.Events {
+			if e.Kind == "planned" {
+				t.Errorf("paid flights taken off again on %s: %+v", day.Date, e)
+			}
+		}
+	}
+
+	// Travel holds €1,300 − €800 flights spent = €500; a €1,526 balance
+	// planned in January takes it, so the linked trip gets nothing held.
+	plan.SavePlanned(d, &plan.PlannedItem{LineID: travel.ID, Date: "2027-01-12", Amount: E(1526), Label: "Balance"})
+	trip := goals.Goal{Name: "Ski", Target: E(3000), TargetDate: "2027-03-01", Status: "active", FundingLineID: travel.ID}
+	if err := goals.Save(d, &trip); err != nil {
+		t.Fatal(err)
+	}
+	gp, _ := goals.Build(d, "", now)
+	for _, g := range gp.Goals {
+		if g.ID == trip.ID && (g.Fund == nil || g.Fund.Held != 0) {
+			t.Errorf("goal holds fund money a planned one-off takes: %+v", g.Fund)
+		}
+	}
+}

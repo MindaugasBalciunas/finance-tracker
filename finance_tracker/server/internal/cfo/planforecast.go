@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"ft/internal/goals"
@@ -157,6 +158,18 @@ func PlanForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario, o PlanOpt
 	for _, c := range other {
 		otherTotal += c.Amount
 	}
+	// What each fund's planned one-offs come to over the year ahead.
+	fundAhead := map[int64]money.Cents{}
+	yearEnd := addMonthsYM(thisM, 11)
+	for _, l := range cur.Lines {
+		for _, p := range l.PlannedItems {
+			// Paid ones this year count too, so confirming a match doesn't
+			// move the fund's regular spending.
+			if m := p.Month(); m >= thisM && m <= yearEnd && l.FundIn(m) {
+				fundAhead[l.ID] += p.Counted()
+			}
+		}
+	}
 	usage := map[int64]float64{}
 	for _, l := range cur.Lines {
 		usage[l.ID] = usageMax
@@ -189,14 +202,41 @@ func PlanForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario, o PlanOpt
 					amt += loan.extra
 					src = "loan reset"
 				}
+			case "spending":
+				if b.FundIn(m) {
+					// A fund pays its planned one-offs on their dates; the rest
+					// of its amount is the line's regular spending, so the
+					// year's total stays the line's and isn't counted twice.
+					if ahead := fundAhead[b.ID]; ahead > 0 {
+						amt = max(0, amt-ahead/12)
+						src += fmt.Sprintf(" less %s a month of planned one-offs", eurN(ahead/12))
+					}
+				} else if u := usage[b.ID]; u < 1 {
+					amt = money.FromFloat(amt.Float() * u)
+					src += fmt.Sprintf(" × %.2f usage", u)
+				}
+			}
+			// Planned one-offs this month, at their full amount.
+			if b.Kind != "saving" {
+				var names []string
+				// A matched one (paid this month) counts at what it cost;
+				// month 0 then takes off what is done, payment included.
+				// In full, a yearly line's too: its twelfths are its usual
+				// spending, the one-off lands in its month.
+				for _, p := range plan.ItemsIn(b.PlannedItems, b.ID, m) {
+					amt += p.Counted()
+					names = append(names, p.Label)
+				}
+				if len(names) > 0 {
+					src += " + planned: " + strings.Join(names, ", ")
+				}
+			}
+			switch b.Kind {
+			case "fixed":
 				fm.Fixed += amt
 			case "saving":
 				fm.Saving += amt
 			case "spending":
-				if u := usage[b.ID]; u < 1 && !b.FundIn(m) {
-					amt = money.FromFloat(amt.Float() * u)
-					src += fmt.Sprintf(" × %.2f usage", u)
-				}
 				fm.Spending += amt
 			}
 			fm.Lines = append(fm.Lines, ForecastLine{Name: b.Name, Kind: b.Kind, Amount: amt, Source: src})
@@ -495,4 +535,12 @@ func absC(c money.Cents) money.Cents {
 		return -c
 	}
 	return c
+}
+
+func addMonthsYM(m string, n int) string {
+	t, err := time.Parse("2006-01", m)
+	if err != nil {
+		return m
+	}
+	return t.AddDate(0, n, 0).Format("2006-01")
 }

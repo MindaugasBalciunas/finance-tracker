@@ -15,6 +15,7 @@ func (s *Server) routes() {
 	s.wealthRoutes()
 	s.planRoutes()
 	s.goalRoutes()
+	s.plannedRoutes()
 	s.actRoutes()
 	s.moreRoutes()
 	s.insightRoutes()

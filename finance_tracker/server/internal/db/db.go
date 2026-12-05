@@ -305,6 +305,28 @@ CREATE TABLE IF NOT EXISTS trip_history (
 	// which keeps today's behaviour. No foreign key, so older backups
 	// restore as they are; deleting a line clears its links.
 	`ALTER TABLE goals ADD COLUMN funding_line_id INTEGER NOT NULL DEFAULT 0;  -- budgets.id, 0 = none`,
+	// 24: planned one-off expenses — a gift in December, the car service in
+	// October — each on the budget line that pays for it, so the line's
+	// limit rises in that month instead of its base being padded by hand.
+	// New table; nothing existing changes. No foreign key to budgets, so
+	// older backups restore as they are; deleting a line deletes its items.
+	`CREATE TABLE IF NOT EXISTS planned_items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    line_id     INTEGER NOT NULL,                  -- budgets.id it is paid from
+    date        TEXT NOT NULL,                     -- YYYY-MM-DD, or YYYY-MM when the day isn't known
+    amount      INTEGER NOT NULL CHECK (amount > 0), -- cents
+    label       TEXT NOT NULL,
+    category    TEXT NOT NULL DEFAULT '',          -- optional, for matching
+    tags        TEXT NOT NULL DEFAULT '',          -- optional, comma-separated, for matching
+    merchant    TEXT NOT NULL DEFAULT '',          -- optional, for matching
+    recurrence  TEXT NOT NULL DEFAULT 'none' CHECK (recurrence IN ('none','yearly')),
+    status      TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned','matched','skipped')),
+    matched_tx_ids TEXT NOT NULL DEFAULT '',       -- comma-separated transaction ids
+    actual      INTEGER NOT NULL DEFAULT 0,        -- cents: what the matched payments came to
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS planned_items_line ON planned_items(line_id, date);`,
 }
 
 // Open opens (creating if needed) the database at path and brings the schema

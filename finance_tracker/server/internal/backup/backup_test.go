@@ -35,6 +35,10 @@ func seed(t *testing.T, d *sql.DB) {
 	if _, err := d.Exec(`INSERT INTO goals(id,name,target,tag,funding_line_id,created_at,updated_at) VALUES(2,'Italy',335200,'trip:italy',` + fmt.Sprint(b.ID) + `,'x','x')`); err != nil {
 		t.Fatal(err)
 	}
+	// A planned one-off on the Food line, matched to a payment.
+	if _, err := d.Exec(`INSERT INTO planned_items(line_id,date,amount,label,tags,recurrence,status,matched_tx_ids,actual,created_at,updated_at) VALUES(?,'2026-12-20',43000,'Present',',x,','yearly','matched','1',43000,'x','x')`, b.ID); err != nil {
+		t.Fatal(err)
+	}
 	d.Exec(`INSERT INTO goal_moves(goal_id,month,amount,kind,account_id,created_at) VALUES(1,'2026-09',150000,'manual','swed','x')`)
 	d.Exec(`INSERT INTO trip_history(tag,state,updated_at) VALUES('trip:egypt','done','x')`)
 	// A recurring item and the payment marked as it (Lidl's row, id 1).
@@ -191,8 +195,15 @@ func TestOlderBackupRestoresIntoNewerSchema(t *testing.T) {
 		tab.Rows[i] = append(tab.Rows[i][:idx], tab.Rows[i][idx+1:]...)
 	}
 	f.Tables["budgets"] = tab
+	delete(f.Tables, "planned_items") // a backup from before planned one-offs
 	raw, _ := json.Marshal(f)
 	dst := DB(t)
+	// The instance's own planned one-off, on a line id the backup gives to
+	// another line: it goes with the instance's budgets.
+	dst.Exec(`INSERT INTO budgets(id,name,kind,category,created_at) VALUES(1,'Dating','spending','dating','x')`)
+	if _, err := dst.Exec(`INSERT INTO planned_items(line_id,date,amount,label,created_at,updated_at) VALUES(1,'2026-12',43000,'Present','x','x')`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := backup.Restore(dst, raw); err != nil {
 		t.Fatal(err)
 	}
@@ -200,6 +211,11 @@ func TestOlderBackupRestoresIntoNewerSchema(t *testing.T) {
 	dst.QueryRow(`SELECT period FROM budgets`).Scan(&period)
 	if period != "monthly" {
 		t.Error(period)
+	}
+	var n int
+	dst.QueryRow(`SELECT COUNT(*) FROM planned_items`).Scan(&n)
+	if n != 0 {
+		t.Errorf("%d planned one-offs left on restored budget ids", n)
 	}
 }
 

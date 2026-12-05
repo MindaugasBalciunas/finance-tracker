@@ -22,7 +22,7 @@ import (
 const Format = "finance-tracker-backup"
 
 // Tables in dependency order (parents first).
-var tables = []string{"settings", "accounts", "categories", "balances", "balance_log", "transactions", "rules", "budgets", "budget_amounts", "trades", "recurring_items", "goals", "goal_moves", "trip_dates", "trip_history", "decisions", "optional_verdicts",
+var tables = []string{"settings", "accounts", "categories", "balances", "balance_log", "transactions", "rules", "budgets", "budget_amounts", "planned_items", "trades", "recurring_items", "goals", "goal_moves", "trip_dates", "trip_history", "decisions", "optional_verdicts",
 	"bank_connections", "bank_accounts", "bank_inbox", "webauthn_credentials", "ai_messages", "ai_spend", "ai_topups",
 	"oauth_clients", "oauth_grants"}
 
@@ -166,10 +166,17 @@ func Restore(d *sql.DB, raw []byte) (map[string]int, error) {
 		rows.Close()
 	}
 	counts := map[string]int{}
+	// Tables that hang off budget lines by id: a backup from before they
+	// existed brings its own budget ids, so the instance's rows would land
+	// on other lines (a €430 present moved onto Car). They go with the
+	// budgets they belonged to.
+	children := map[string]string{"planned_items": "budgets"}
 	for i := len(tables) - 1; i >= 0; i-- {
 		t := tables[i]
 		if _, ok := f.Tables[t]; !ok {
-			continue
+			if _, parent := f.Tables[children[t]]; !parent {
+				continue
+			}
 		}
 		if _, err := tx.Exec(`DELETE FROM ` + t); err != nil {
 			return nil, fmt.Errorf("clearing %s: %w", t, err)

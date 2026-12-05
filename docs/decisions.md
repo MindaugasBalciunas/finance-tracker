@@ -94,3 +94,18 @@ Product, design and technical decisions, newest first, each with the reason. Add
 
 **Decided:** Plan → Forecast and `get_forecast` default to `mode=plan`: each month is projected from the budget lines with their steps, not from this month's plan repeated with averages. Non-fund spending lines are taken at their usage factor (spent ÷ limit over the last six months, kept to 0.6–1.0); fund lines in full. Spending no line covers is its median month. Income tax due comes out in April, and a refund comes in May. A goal paid from a line's fund (`funding_line_id`) is not added on top of the line. The money its fund already holds for it comes out in the goal's month. `mode=history` keeps the old forecast unchanged. The stress test and the Plan → Cash calendar still use the history forecast for now.
 **Why:** a plan written down step by step (alimony from January, ETF from June) showed a different year in the forecast than on the Budget tab. The stress test asks "what if income stops", and the past year's spending is a more honest basis for that than a plan that may be tight. The Plan → Cash calendar needs a daily spending pace, which the history forecast already gives. Revisit both when planned one-offs (F3) put dated spending on the calendar.
+
+## 2026-12-05 · Planned one-offs on a fund don't add to its amount in the forecast
+
+**Decided:** a monthly line's planned one-off raises that month's limit and is forecast at its full amount. A fund line's planned one-off is forecast on its date, and the fund's regular spending in the forecast is its amount less a twelfth of the year's planned one-offs. The spec said "base × weight + planned one-offs" for funds.
+**Why:** a fund's amount is what is set aside for its one-offs. Travel at €650 a month plus Novaturas' €1,526 on top counted the trip twice over the year. Taking the twelfth off keeps the year's total at the line's own amount, while the lumps land in their months.
+
+## 2026-12-05 · A planned one-off is matched only when the owner confirms
+
+**Decided:** payments that look like a planned one-off paid are offered, never applied. The line counts, within 45 days and 30%, when the item names a shop or tag. Without one, a single payment within 10 days and 10% counts. A match moves no money; it only links payments.
+**Why:** a wrong match changes the line's limit and, for a yearly one-off, next year's amount. On real data, a €106 gift two weeks early was offered as the sister's €100 present.
+
+## 2026-12-05 · A fund's planned one-offs come before the goals it pays
+
+**Decided:** when a fund line has planned one-offs and also pays a linked goal, the planned ones take the fund first: those due in the year ahead come off what the fund holds for its goals, and those due before the goal's date come off what the line adds by then. In the forecast the goal's held money and each planned one-off then come out once each.
+**Why:** a trip goal on Travel and its Novaturas balance planned on Travel both counted the same €1,050, so the forecast took the money out twice and both screens called the fund enough.

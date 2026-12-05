@@ -564,10 +564,14 @@ func linkFunds(d *sql.DB, gs []Goal, now time.Time) (map[int64]plan.Line, error)
 		}
 		return a.TargetDate < b.TargetDate
 	})
+	// The line's planned one-offs (the Novaturas balance on Travel) are
+	// dated commitments: they take the fund first, goals get the rest — so
+	// the same money isn't counted for both.
 	avail := map[int64]money.Cents{}
+	cur := now.Format("2006-01")
 	for id, l := range lines {
 		if l.FundState != nil {
-			avail[id] = max(0, l.FundState.Available)
+			avail[id] = max(0, l.FundState.Available-plannedFrom(l.Budget, cur, ""))
 		}
 	}
 	for _, g := range linked {
@@ -613,9 +617,17 @@ func lineOutlook(g *Goal, l plan.Line, now time.Time, used map[int64]money.Cents
 		n = 1
 	}
 	var adds money.Cents
+	last := ""
 	for i := 1; i <= n; i++ {
 		m := time.Date(now.Year(), now.Month()+time.Month(i), 1, 0, 0, 0, 0, time.UTC).Format("2006-01")
 		adds += l.Budget.MonthlyShare(l.Budget.AmountFor(m))
+		last = m
+	}
+	// What the line adds by then, less what its planned one-offs take from
+	// it after this month (this month's came off the fund already).
+	if last != "" {
+		next := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC).Format("2006-01")
+		adds = max(0, adds-plannedFrom(l.Budget, next, last))
 	}
 	adds = max(0, adds-used[l.ID])
 	used[l.ID] += min(adds, g.Remaining)
@@ -628,6 +640,22 @@ func lineOutlook(g *Goal, l plan.Line, now time.Time, used map[int64]money.Cents
 	short := g.Remaining - adds
 	g.Outlook = &Outlook{Tone: "warn", Gap: (short + money.Cents(n) - 1) / money.Cents(n),
 		Text: fmt.Sprintf("%s short by %s: %s adds %s by then", eurS(short), when, l.Name, eurS(adds))}
+}
+
+// plannedFrom: the line's planned one-offs still to pay from month from
+// (YYYY-MM) to month to ("" = a year on).
+func plannedFrom(b plan.Budget, from, to string) money.Cents {
+	if to == "" {
+		t, _ := time.Parse("2006-01", from)
+		to = t.AddDate(0, 11, 0).Format("2006-01")
+	}
+	var sum money.Cents
+	for _, p := range b.PlannedItems {
+		if m := p.Month(); p.Status == "planned" && m >= from && m <= to {
+			sum += p.Amount
+		}
+	}
+	return sum
 }
 
 // Linked returns the goals paid from a budget line's fund, with what they

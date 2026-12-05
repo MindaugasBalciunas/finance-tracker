@@ -133,6 +133,26 @@ function MonthReviewView() {
       <div className="columns-1 gap-4 lg:columns-2 [&>*]:mb-4 [&>*]:break-inside-avoid">
         <Card pad={false} title="Biggest expenses"><div className="divide-y divide-line border-t border-line">{r.top_expenses.map((t: Tx) => <TxRow key={t.id} t={t} showDate onClick={() => editor.open(t)} />)}</div><CommitmentsLine items={r.commitments} from={`${r.month}-01`} to={monthEnd(r.month)} /></Card>
         <Card pad={false} title="Money in"><div className="divide-y divide-line border-t border-line">{(r.top_income ?? []).map((t: Tx) => <TxRow key={t.id} t={t} showDate onClick={() => editor.open(t)} />)}</div></Card>
+        {(r.planned ?? []).length > 0 && (
+          <Card title="Planned one-offs">
+            <div className="space-y-1.5 text-sm">
+              {r.planned!.map((p) => (
+                <div key={p.id} className="flex items-baseline gap-2">
+                  <span className={clsx('min-w-0 flex-1 break-words', p.status === 'skipped' && 'text-muted line-through')}>{p.label}<span className="block text-xs text-muted">{p.line}</span></span>
+                  <span className="tnum shrink-0 text-muted">{eurc(p.plan)}</span>
+                  <span className={clsx('tnum w-24 shrink-0 text-right', p.status !== 'matched' ? 'text-muted' : p.diff < 0 ? 'text-warn' : 'text-good')}>
+                    {p.status === 'matched' ? `${eurc(p.actual)} paid` : p.status === 'skipped' ? 'skipped' : 'not yet'}
+                  </span>
+                </div>
+              ))}
+              {r.planned!.some((p) => p.status === 'matched' && p.diff !== 0) && (
+                <div className="border-t border-line pt-1.5 text-xs text-muted">
+                  {(() => { const d = r.planned!.filter((p) => p.status === 'matched').reduce((a, p) => a + p.diff, 0); return d >= 0 ? `${eurc(d)} under plan` : `${eurc(-d)} over plan` })()}
+                </div>
+              )}
+            </div>
+          </Card>
+        )}
       </div>
       <Card title="Twelve months">
         <div className="h-44">

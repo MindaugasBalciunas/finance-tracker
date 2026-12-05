@@ -34,6 +34,26 @@ type Budget struct {
 	Sort       int         `json:"sort"`
 	Amount     money.Cents `json:"amount"` // current amount (latest step)
 	Steps      []Step      `json:"steps"`
+	// Planned: what planned one-offs put on the line, by month, and the
+	// items themselves (filled in by List).
+	Planned      map[string]money.Cents `json:"-"`
+	PlannedItems []PlannedItem          `json:"-"`
+}
+
+// LimitFor is the line's limit in month ym: its amount from the steps plus
+// the planned one-offs that month (a yearly line: in that year) — €250 for
+// dating plus €430 for the Christmas present is €680 in December.
+func (b Budget) LimitFor(ym string) money.Cents {
+	amount := b.AmountFor(ym)
+	if b.Period == "yearly" {
+		for m, v := range b.Planned {
+			if len(ym) >= 4 && len(m) >= 4 && m[:4] == ym[:4] {
+				amount += v
+			}
+		}
+		return amount
+	}
+	return amount + b.Planned[ym]
 }
 
 // Matches reports whether a transaction counts toward the line.
@@ -155,6 +175,20 @@ func List(q *sql.DB, includeArchived bool) ([]Budget, error) {
 			out[i].Amount = out[i].Steps[n-1].Amount
 		}
 	}
+	items, err := ListPlanned(q)
+	if err != nil {
+		return nil, err
+	}
+	byLine := plannedByLine(items)
+	for i := range out {
+		out[i].Planned = byLine[out[i].ID]
+		for _, p := range items {
+			if p.LineID == out[i].ID {
+				p.Line = out[i].Name
+				out[i].PlannedItems = append(out[i].PlannedItems, p)
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -216,8 +250,8 @@ func Save(d *sql.DB, b *Budget, fromMonth string) error {
 	return tx.Commit()
 }
 
-// Delete removes a line; goals it funded go back to being funded from the
-// month's left over.
+// Delete removes a line and its planned one-offs; goals it funded go back
+// to being funded from the month's left over.
 func Delete(d *sql.DB, id int64) error {
 	tx, err := d.Begin()
 	if err != nil {
@@ -228,6 +262,9 @@ func Delete(d *sql.DB, id int64) error {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE goals SET funding_line_id=0 WHERE funding_line_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM planned_items WHERE line_id=?`, id); err != nil {
 		return err
 	}
 	return tx.Commit()

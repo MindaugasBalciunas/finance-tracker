@@ -217,7 +217,7 @@ const sessionCookie = "ft_session"
 // exports or the chat.
 var tokenReadPrefixes = []string{"/api/health", "/api/overview", "/api/transactions", "/api/categories", "/api/accounts", "/api/tags",
 	"/api/merchants", "/api/rules", "/api/networth", "/api/balances", "/api/loans", "/api/portfolio", "/api/trades", "/api/market",
-	"/api/plan", "/api/forecast", "/api/tax$", "/api/budgets", "/api/trips", "/api/goals", "/api/insights", "/api/bank/inbox", "/api/bank/connections", "/api/ai/context", "/api/ai/notes", "/api/owed", "/api/checks", "/api/ibkr/live$", "/api/wealth/ownership$",
+	"/api/plan", "/api/forecast", "/api/tax$", "/api/budgets", "/api/planned-items", "/api/trips", "/api/goals", "/api/insights", "/api/bank/inbox", "/api/bank/connections", "/api/ai/context", "/api/ai/notes", "/api/owed", "/api/checks", "/api/ibkr/live$", "/api/wealth/ownership$",
 	"/api/wealth/milestones$", "/api/wealth/fees$", "/api/wealth/fi-plan$", "/api/wealth/stress$",
 	// How the owner uses the app (pages, dwell, click labels with numbers
 	// stripped), so an AI client can suggest layout changes. Reads only:
@@ -238,6 +238,10 @@ var tokenWriteRoutes = []struct{ method, prefix string }{
 	{"PUT", "/api/trips/dates$"}, {"DELETE", "/api/trips/dates$"},
 	{"POST", "/api/recurring$"}, {"PUT", "/api/recurring/"}, {"DELETE", "/api/recurring/"}, {"POST", "/api/ai/remember$"},
 	{"POST", "/api/goals"}, {"PUT", "/api/goals/"},
+	// Planned one-offs: managing the plan, like budget lines. Confirming a
+	// match only links existing payments; it moves no money.
+	// POST sub-paths are /{id}/match and /{id}/status only (TestAuthBoundaries).
+	{"POST", "/api/planned-items$"}, {"POST", "/api/planned-items/"}, {"PUT", "/api/planned-items/"}, {"DELETE", "/api/planned-items/"},
 	// Writing down a purchase being considered; deciding, rating and
 	// deleting stay with the owner.
 	{"POST", "/api/plan/decisions$"},

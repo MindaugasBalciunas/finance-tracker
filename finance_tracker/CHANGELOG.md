@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.8.0 — Plan one-off expenses on the line that pays them
+
+### Plan → Budget
+- **Planned one-offs.** Plan a present, the car service or a trip's balance on the budget line that pays it, with its date and amount. Dating at €250 plus Kristina's €430 Christmas present has a €680 December limit, and January is back at €250. You no longer change the line for one month and change it back.
+- **On a fund it is spent from the fund.** The line then says what it must add a month to have enough by the date: "€1,526 planned by Jan — needs €476/month".
+- **"Paid?"** When a payment looks like a planned one-off paid (same line, within 45 days and 30%, and the shop or a tag agrees), it waits on the card for a tap. A planned one-off with no shop or tag needs a payment within 10 days and 10%. Nothing is matched without you.
+- **Every year:** a yearly one-off comes back next year at what it really cost. The €525 service that cost €769 is planned at €769 next October.
+- **Skip it this time** puts the line back to its usual amount.
+
+### Plan → Forecast and Cash
+- The forecast takes each planned one-off in its month. A fund's one-offs come out on their dates, and the fund's regular spending is lowered so the year's total stays the line's.
+- Plan → Cash puts planned one-offs of €250 or more on their dates.
+
+### Insights → Month review
+- **Planned one-offs** for the month: what each was planned at, what it really cost, and the total over or under plan.
+
+### After updating
+- Move this year's hand-made steps into planned one-offs, then set the lines back to their usual amounts: Dating €680 in December and €400 in March, Gifts €130 in December. Otherwise the step and the planned one-off count twice.
+
 ## 3.7.0 — The forecast follows your plan; a trip can be paid from its budget line
 
 ### Plan → Forecast

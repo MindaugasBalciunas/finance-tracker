@@ -69,6 +69,19 @@ type Line struct {
 	FundState    *FundState    `json:"fund_state,omitempty"`
 	History      []MonthCell   `json:"history"`
 	Suggestion   *Suggestion   `json:"suggestion,omitempty"`
+	// Planned: the month's planned one-offs on the line (already in
+	// Budgeted for a monthly line; spent from the fund for a fund).
+	Planned []PlannedItem `json:"planned,omitempty"`
+	// FundNeed: a fund's planned one-offs ahead and what it must add a
+	// month to hold them by the last one's date.
+	FundNeed *FundNeed `json:"fund_need,omitempty"`
+}
+
+type FundNeed struct {
+	Upcoming money.Cents `json:"upcoming"` // planned one-offs from this month on (12 months)
+	By       string      `json:"by"`       // the last one's month
+	PerMonth money.Cents `json:"per_month"`
+	Short    bool        `json:"short"` // the line adds less than that
 }
 
 type Unbudgeted struct {
@@ -389,9 +402,15 @@ func Compute(budgets []Budget, txs []ledger.Tx, month string, now time.Time, set
 
 	for i, b := range lines {
 		amount := b.AmountFor(month)
-		share := b.MonthlyShare(amount)
+		// A monthly line's limit includes the month's planned one-offs; a
+		// fund's contribution doesn't (the one-offs are spent from it).
+		limit := amount
+		if !b.FundIn(month) {
+			limit = b.LimitFor(month)
+		}
+		share := b.MonthlyShare(limit)
 		sp := spent[i]
-		l := Line{Budget: b, MonthlyShare: share, MonthSpent: sp[month]}
+		l := Line{Budget: b, MonthlyShare: share, MonthSpent: sp[month], Planned: ItemsIn(b.PlannedItems, b.ID, month)}
 		l.Amount = amount
 		var fundEnd map[string]money.Cents
 		switch {
@@ -415,6 +434,7 @@ func Compute(budgets []Budget, txs []ledger.Tx, month string, now time.Time, set
 			}
 			fs.Available = bal
 			l.FundState = fs
+			l.FundNeed = fundNeed(b, month, bal, fs.Spent)
 			l.Budgeted = fs.Opening + fs.Contribution
 			l.Spent = fs.Spent
 			l.Remaining = fs.Available
@@ -438,6 +458,7 @@ func Compute(budgets []Budget, txs []ledger.Tx, month string, now time.Time, set
 				}
 			}
 		case b.Period == "yearly":
+			amount = limit
 			yp := &YearProgress{Year: year, Budget: amount, Elapsed: elapsed}
 			for m := time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC); m.Format("2006-01") <= month; m = m.AddDate(0, 1, 0) {
 				yp.Spent += sp[m.Format("2006-01")]
@@ -449,10 +470,13 @@ func Compute(budgets []Budget, txs []ledger.Tx, month string, now time.Time, set
 			l.Year = yp
 			l.Budgeted, l.Spent, l.Remaining = amount, yp.Spent, amount-yp.Spent
 		default:
-			l.Budgeted, l.Spent, l.Remaining = amount, sp[month], amount-sp[month]
+			l.Budgeted, l.Spent, l.Remaining = limit, sp[month], limit-sp[month]
 		}
 		for _, m := range r.Months {
 			cell := MonthCell{Month: m, Budget: b.MonthlyShare(b.AmountFor(m)), Spent: sp[m]}
+			if !b.FundIn(m) {
+				cell.Budget = b.MonthlyShare(b.LimitFor(m))
+			}
 			if v, ok := fundEnd[m]; ok {
 				v := v
 				cell.FundEnd = &v
@@ -555,6 +579,50 @@ func Compute(budgets []Budget, txs []ledger.Tx, month string, now time.Time, set
 	r.SalaryNote = SalaryChangeNote(month, salary)
 	r.SafeToSpend = r.IncomeBase - r.FixedPlanned - r.SavingPlanned - r.FundContributions - (r.DiscretionarySpent - r.FundSpent) - r.FundOverdrawn
 	return r
+}
+
+// fundNeed: what a fund must add a month, from next month to the last
+// planned one-off within a year, to hold them all by then — Novaturas'
+// €1,526 in January out of a Travel fund holding €1,050 needs €476 more.
+//
+// This month's own planned one-offs may be paid already but not yet
+// confirmed: the fund is then judged before this month's spending, so the
+// payment isn't counted once as spent and again as still to come.
+func fundNeed(b Budget, month string, available, spentThisMonth money.Cents) *FundNeed {
+	end := addMonths(month, 12)
+	var n FundNeed
+	thisMonth := false
+	for _, p := range b.PlannedItems {
+		m := p.Month()
+		if p.Status != "planned" || m < month || m > end {
+			continue
+		}
+		n.Upcoming += p.Amount
+		thisMonth = thisMonth || m == month
+		if m > n.By {
+			n.By = m
+		}
+	}
+	if n.Upcoming == 0 {
+		return nil
+	}
+	months := 0
+	for m := addMonths(month, 1); m <= n.By; m = addMonths(m, 1) {
+		months++
+	}
+	if thisMonth {
+		available += max(0, spentThisMonth)
+	}
+	short := n.Upcoming - max(0, available)
+	if short > 0 {
+		if months == 0 {
+			n.PerMonth = short
+		} else {
+			n.PerMonth = (short + money.Cents(months) - 1) / money.Cents(months)
+		}
+	}
+	n.Short = n.PerMonth > b.MonthlyShare(b.AmountFor(addMonths(month, 1))) || (months == 0 && n.PerMonth > 0)
+	return &n
 }
 
 // IncomeBase is the monthly income the plan measures against.

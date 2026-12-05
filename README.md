@@ -74,7 +74,7 @@ Connections are listed in Settings → Security → AI apps, with when each was 
   "env": {"FT_API_URL": "https://your-host/api", "FT_API_TOKEN": "ftk_…", "FT_BASIC_AUTH": "user:password"}}}}
 ```
 
-Mint tokens in Settings → Security. A read-only token (`ftk_`) reads data; a read-write token (`ftkw_`) may also add/edit transactions, rules and tags, improve bank-inbox proposals, and manage the plan (budget lines, plan settings, recurring items, goals, trips and their dates) and the assistant's memory, and write a purchase into the decision journal (`log_decision`) — never accept bank rows, change settings or read backups.
+Mint tokens in Settings → Security. A read-only token (`ftk_`) reads data; a read-write token (`ftkw_`) may also add/edit transactions, rules and tags, improve bank-inbox proposals, and manage the plan (budget lines, planned one-offs, plan settings, recurring items, goals, trips and their dates) and the assistant's memory, and write a purchase into the decision journal (`log_decision`) — never accept bank rows, change settings or read backups.
 
 Planning tools (read-only unless noted), the same in Ask CFO:
 
@@ -94,7 +94,10 @@ Planning tools (read-only unless noted), the same in Ask CFO:
 | `get_dip_plan` | The crash plans (`plan` = funds, bets or crypto): price, drop from the high, 200-day / 2-year / 4-year averages, unfilled gaps, each rung's limit price, status (limit order, buy now, bought from your trades) and shares, what to buy now, and the reserve left against the cash above the safety net |
 | `get_fees` | What investments cost a year and over 20 years, against a 0.2% index fund; funds without a fee are listed as missing |
 | `get_subscriptions` | Cancellable regular charges with yearly cost, new ones, free trials, and your keep / cancel-by verdicts |
-| `get_cash_calendar` | Cash day by day for the next weeks with every bill, transfer and salary on its date, and the tightest day |
+| `get_cash_calendar` | Cash day by day for the next weeks with every bill, transfer, salary and planned one-off of €250 or more on its date, and the tightest day |
+| `get_forecast` | The year ahead month by month; `mode` plan (default: from the budget lines with their steps, each amount with its source), history (from the past year's averages) or both |
+| `get_planned_items` | Planned one-off expenses on their lines — planned, paid (with what they cost) or skipped — and payments that look like one paid, to confirm |
+| `save_planned_item` / `delete_planned_item` | **Writes** (read-write token): plan a one-off on a line (it raises a monthly line's limit that month; a fund pays it), change, skip or confirm its payments, or remove it |
 | `get_usage` | How you use the app itself (Settings → Usage, kept on-device): page views and time, bounces, top clicks, pages you hunted for, pages never opened; optionally the raw event log — for layout ideas, not money |
 
 On connect the server sends Claude the same data model, strategy and trust rules Ask CFO follows in the app (`internal/advice`), and offers four ready-made analyses as prompts — `/` commands in Claude Code, one click in Claude Desktop:

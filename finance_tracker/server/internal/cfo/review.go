@@ -41,6 +41,9 @@ type MonthReview struct {
 	Budget      *BudgetBrief               `json:"budget,omitempty"`
 	OwedToYou   money.Cents                `json:"owed_to_you"`
 	Checks      []Check                    `json:"checks"`
+	// Planned: the month's planned one-offs, what each was planned at and
+	// what it really cost (0 while unpaid), plan − actual.
+	Planned     []PlannedResult `json:"planned"`
 	lateSalary  money.Cents
 	salaryUntil string // the month is over but its salary may still arrive until this day
 	salaryDue   string // the last day this month's pay can still come
@@ -310,7 +313,36 @@ func BuildMonthReview(d *sql.DB, month string, now time.Time) (*MonthReview, err
 	if r.Checks == nil {
 		r.Checks = []Check{}
 	}
+	r.Planned = plannedResults(d, month)
 	return r, nil
+}
+
+type PlannedResult struct {
+	ID     int64       `json:"id"`
+	Label  string      `json:"label"`
+	Line   string      `json:"line"`
+	Status string      `json:"status"`
+	Plan   money.Cents `json:"plan"`
+	Actual money.Cents `json:"actual"`
+	Diff   money.Cents `json:"diff"` // plan − actual: positive = came in under plan
+}
+
+func plannedResults(d *sql.DB, month string) []PlannedResult {
+	out := []PlannedResult{}
+	budgets, err := plan.List(d, true)
+	if err != nil {
+		return out
+	}
+	for _, b := range budgets {
+		for _, p := range plan.ItemsIn(b.PlannedItems, b.ID, month) {
+			pr := PlannedResult{ID: p.ID, Label: p.Label, Line: b.Name, Status: p.Status, Plan: p.Amount}
+			if p.Status == "matched" {
+				pr.Actual, pr.Diff = p.Actual, p.Amount-p.Actual
+			}
+			out = append(out, pr)
+		}
+	}
+	return out
 }
 
 func minDate(a, b string) string {

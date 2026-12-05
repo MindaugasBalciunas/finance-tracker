@@ -16,6 +16,7 @@ import { MonthTimeline } from '../components/MonthChart'
 import { Icon } from '../components/Icon'
 import { MerchantMark } from '../components/MerchantLogo'
 import { Wishlist } from './plan/Wishlist'
+import { PlannedCard } from './plan/Planned'
 import { ForecastView } from './plan/Forecast'
 import { Trips } from './plan/Trips'
 import { PlanSettings } from './plan/Settings'
@@ -204,11 +205,12 @@ function Month() {
       {wide ? (
         <div className="grid grid-cols-2 items-start gap-4">
           <div className="space-y-4">{groups.filter((g) => g.kind !== 'spending').map(groupCard)}{notBudgeted}</div>
-          <div className="space-y-4">{groups.filter((g) => g.kind === 'spending').map(groupCard)}{current && <OnceAYear r={r} onEdit={setEdit} month={month} />}</div>
+          <div className="space-y-4">{groups.filter((g) => g.kind === 'spending').map(groupCard)}<PlannedCard month={month} />{current && <OnceAYear r={r} onEdit={setEdit} month={month} />}</div>
         </div>
       ) : <>
         {groups.map(groupCard)}
         {notBudgeted}
+        <PlannedCard month={month} />
         {current && <OnceAYear r={r} onEdit={setEdit} month={month} />}
       </>}
       <YearGrid r={r} />
@@ -695,6 +697,12 @@ export function LineRow({ l, month, onEdit, monthPace, extra }: { l: PlanLine; m
             {l.fund && (l.fund_state || !l.start_month || l.start_month <= month) && <span className="ml-1.5 rounded-full bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent">{l.fund_state ? 'fund' : `fund from ${monthLabel(l.start_month)}`}</span>}
             {l.period === 'yearly' && <span className="ml-1.5 rounded-full bg-sunken px-1.5 py-0.5 text-[10px] font-medium text-ink2">yearly</span>}
             <div className="truncate text-xs text-muted">{what}</div>
+            {!!l.planned?.length && !l.fund_state && l.period === 'monthly' && (
+              <div className="truncate text-xs text-accent">+{eur(l.planned.reduce((a, p) => a + (p.status === 'matched' ? p.actual ?? 0 : p.amount), 0))} planned: {l.planned.map((p) => p.label).join(', ')}</div>
+            )}
+            {l.fund_need && (
+              <div className={clsx('truncate text-xs', l.fund_need.short ? 'text-warn' : 'text-ink2')}>{eur(l.fund_need.upcoming)} planned by {monthLabel(l.fund_need.by)}{l.fund_need.per_month > 0 ? ` — needs ${eur(l.fund_need.per_month)}/month` : ' — the fund holds it'}</div>
+            )}
             {extra && (extra.route || extra.note) && (
               <div className={clsx('mt-0.5 flex items-center gap-1 text-xs', extra.done ? 'text-good' : extra.warn ? 'text-warn' : 'text-ink2')}>
                 {extra.done && <Icon name="check" size={12} className="shrink-0" />}
