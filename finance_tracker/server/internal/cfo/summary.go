@@ -242,7 +242,9 @@ func BuildSummary(d *sql.DB, now time.Time) (*Summary, error) {
 	}
 	var off []FindingItem
 	for _, l := range cur.Lines {
-		if l.Kind != "spending" || l.Fund || l.Period != "monthly" {
+		// A seasonal line's months differ by design: February's €420 against
+		// a usual €150 isn't a finding.
+		if l.Kind != "spending" || l.Fund || l.Period != "monthly" || l.Season != nil {
 			continue
 		}
 		var hist []money.Cents

@@ -606,3 +606,34 @@ func TestPlannedOneOffsAreCountedOnce(t *testing.T) {
 		}
 	}
 }
+
+// The forecast follows a seasonal line's months and a month's exception,
+// and says so in each amount's source.
+func TestPlanForecastFollowsTheSeason(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	season := [12]float64{2, 2, 2, 1, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 1.5} // adds to 12
+	u := planLine(t, d, plan.Budget{Name: "Utilities", Kind: "spending", Categories: []string{"utilities"}, Amount: E(200), Season: &season})
+	if err := plan.SaveOverride(d, u.ID, "2027-03", E(300)); err != nil {
+		t.Fatal(err)
+	}
+	f, err := cfo.PlanForecast(d, now, 6, nil, cfo.PlanOptions{NoUsage: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if feb := lineIn(month(t, f, "2027-02"), "Utilities"); feb.Amount != E(400) || feb.Source != "line × 2.00 season" {
+		t.Errorf("february %+v", feb)
+	}
+	if mar := lineIn(month(t, f, "2027-03"), "Utilities"); mar.Amount != E(300) || mar.Source != "this month only" {
+		t.Errorf("march %+v", mar)
+	}
+	if may := lineIn(month(t, f, "2027-05"), "Utilities"); may.Amount != E(100) {
+		t.Errorf("may %+v", may)
+	}
+	r, _ := cfo.BudgetReport(d, "2027-02", now)
+	for _, l := range r.Lines {
+		if l.ID == u.ID && (l.Budgeted != E(400) || l.Amount != E(200) || l.AmountSource != "season × 2.00") {
+			t.Errorf("february line budgeted %v amount %v source %q", l.Budgeted, l.Amount, l.AmountSource)
+		}
+	}
+}

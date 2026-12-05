@@ -17,6 +17,7 @@ import { Icon } from '../components/Icon'
 import { MerchantMark } from '../components/MerchantLogo'
 import { Wishlist } from './plan/Wishlist'
 import { PlannedCard } from './plan/Planned'
+import { SeasonEditor } from './plan/Season'
 import { ForecastView } from './plan/Forecast'
 import { Trips } from './plan/Trips'
 import { PlanSettings } from './plan/Settings'
@@ -696,7 +697,7 @@ export function LineRow({ l, month, onEdit, monthPace, extra }: { l: PlanLine; m
             <span className="text-sm font-medium">{l.name}</span>
             {l.fund && (l.fund_state || !l.start_month || l.start_month <= month) && <span className="ml-1.5 rounded-full bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent">{l.fund_state ? 'fund' : `fund from ${monthLabel(l.start_month)}`}</span>}
             {l.period === 'yearly' && <span className="ml-1.5 rounded-full bg-sunken px-1.5 py-0.5 text-[10px] font-medium text-ink2">yearly</span>}
-            <div className="truncate text-xs text-muted">{what}</div>
+            <div className="truncate text-xs text-muted">{what}{l.amount_source && <span> · {l.amount_source}</span>}</div>
             {!!l.planned?.length && !l.fund_state && l.period === 'monthly' && (
               <div className="truncate text-xs text-accent">+{eur(l.planned.reduce((a, p) => a + (p.status === 'matched' ? p.actual ?? 0 : p.amount), 0))} planned: {l.planned.map((p) => p.label).join(', ')}</div>
             )}
@@ -755,15 +756,33 @@ export function LineRow({ l, month, onEdit, monthPace, extra }: { l: PlanLine; m
 function BudgetEditor({ b: init, month, onClose }: { b: Partial<Budget>; month: string; onClose: () => void }) {
   const [b, setB] = useState<Partial<Budget>>({ fund: false, period: 'monthly', categories: [], tag: '', ...init })
   const [fromNow, setFromNow] = useState(!!init.id)
+  // An exception for this month only: it beats the season, next month is
+  // back to the amount.
+  const [onlyThis, setOnlyThis] = useState(false)
   const [matchBy, setMatchBy] = useState<'category' | 'tag'>(init.tag ? 'tag' : 'category')
   const refresh = useRefresh()
   const toast = useToast()
   const cats = useCats()
   const save = useMutation({
-    mutationFn: () => (b.id ? api.put(`/budgets/${b.id}`, { ...b, from_month: fromNow ? month : '' }) : api.post('/budgets', b)),
+    mutationFn: () => {
+      // Only when the amount really changed: a toggle left on after the
+      // amount was typed back would pin the base over the season.
+      if (b.id && onlyThis && b.amount !== init.amount) {
+        // The line's other fields as edited, its amount history untouched,
+        // and the new amount for this month only.
+        return api.patch('/budgets', { id: b.id, name: b.name, kind: b.kind, categories: b.categories, tag: b.tag, period: b.period, fund: b.fund,
+          start_month: b.start_month, season: b.season ?? null, amount: b.amount, from_month: month, override: true })
+      }
+      return b.id ? api.put(`/budgets/${b.id}`, { ...b, season: b.season ?? null, from_month: fromNow ? month : '' }) : api.post('/budgets', { ...b, season: b.season ?? null })
+    },
     onSuccess: () => { refresh(); toast('Saved', 'good'); onClose() },
   })
   const del = useMutation({ mutationFn: () => api.del(`/budgets/${b.id}`), onSuccess: () => { refresh(); onClose() } })
+  const clear = useMutation({
+    mutationFn: () => api.patch('/budgets', { id: b.id, from_month: month, override: true, amount: null }),
+    onSuccess: () => { refresh(); toast(`${monthLabel(month, true)} back to the usual amount`, 'good'); onClose() },
+    onError: (e) => toast((e as Error).message, 'bad'),
+  })
   return (
     <Sheet open onClose={onClose} title={b.id ? 'Edit budget line' : 'New budget line'} footer={<>
       {b.id && <button className="btn-danger mr-auto" onClick={() => confirm('Delete this line?') && del.mutate()}>Delete</button>}
@@ -800,7 +819,16 @@ function BudgetEditor({ b: init, month, onClose }: { b: Partial<Budget>; month: 
             {b.fund && <Field label="Fund starts"><input type="month" className="input" value={b.start_month ?? ''} onChange={(e) => setB({ ...b, start_month: e.target.value })} /></Field>}
           </div>
         )}
-        {b.id && <Toggle checked={fromNow} onChange={setFromNow} label={`New amount applies from ${monthLabel(month, true)} only (keeps history)`} />}
+        {b.period !== 'yearly' && <SeasonEditor id={b.id} base={b.amount ?? 0} fund={!!b.fund} season={b.season} onChange={(season) => setB({ ...b, season })} />}
+        {b.id && !(onlyThis && b.amount !== init.amount) && <Toggle checked={fromNow} onChange={setFromNow} label={`New amount applies from ${monthLabel(month, true)} only (keeps history)`} />}
+        {b.id && b.amount !== init.amount && b.period !== 'yearly' && !b.fund && (
+          <Toggle checked={onlyThis} onChange={setOnlyThis} label={`Only ${monthLabel(month, true)} — next month back to its usual amount`} />
+        )}
+        {b.id && (b.steps ?? []).some((s) => s.override && s.from_month === month) && (
+          <button type="button" className="text-xs text-accent" disabled={clear.isPending} onClick={() => clear.mutate()}>
+            Remove {monthLabel(month, true)}'s exception
+          </button>
+        )}
         <ErrorBox error={save.error} />
       </div>
     </Sheet>

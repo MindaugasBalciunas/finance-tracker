@@ -2,10 +2,12 @@ package plan_test
 
 import (
 	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 
 	"ft/internal/ledger"
+	"ft/internal/money"
 	"ft/internal/plan"
 	. "ft/internal/testutil"
 )
@@ -303,5 +305,167 @@ func TestATaggedItemIsMatchedToItsOwnPayments(t *testing.T) {
 	c := plan.Candidates(all[0].PlannedItems, map[int64]plan.Budget{travel2.ID: all[0]}, txs)
 	if len(c) != 1 || len(c[0].TxIDs) != 2 || c[0].Total != E(1526) || (c[0].TxIDs[0] != x.ID && c[0].TxIDs[1] != x.ID) || (c[0].TxIDs[0] != y.ID && c[0].TxIDs[1] != y.ID) {
 		t.Fatalf("two parts %+v", c)
+	}
+}
+
+// Spec tests 1–3: utilities at a €208 base with the profile from the spec
+// (its weights add to 11.99, so they are scaled to average 1.00): February
+// ≈ €420, a summer month ≈ €96, the year exactly 12 × €208. A new base from
+// November 2027 keeps the profile (December 2027 ≈ €230 × 1.44). A March
+// 2027 override of €500 is March's amount as it is; April is back on the
+// profile.
+func TestASeasonalProfileShapesTheYear(t *testing.T) {
+	d := DB(t)
+	w := []float64{1.44, 2.02, 2.02, 0.75, 0.58, 0.46, 0.46, 0.46, 0.46, 0.63, 1.27, 1.44}
+	season, err := plan.NormalizeSeason(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := plan.Budget{Name: "Utilities", Kind: "spending", Categories: []string{"utilities"}, Amount: E(208), Season: season}
+	if err := plan.Save(d, &u, ""); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := plan.Get(d, u.ID)
+	feb, jun := b.AmountFor("2027-02"), b.AmountFor("2027-06")
+	if feb < E(420) || feb > E(421) || jun < E(95) || jun > E(96) {
+		t.Errorf("feb %v jun %v", feb, jun)
+	}
+	var year money.Cents
+	for m := 1; m <= 12; m++ {
+		year += b.AmountFor(fmt.Sprintf("2027-%02d", m))
+	}
+	if diff := year - E(2496); diff < -6 || diff > 6 { // within a few cents of rounding
+		t.Errorf("year %v", year)
+	}
+	b.Amount = E(230)
+	if err := plan.Save(d, &b, "2027-11"); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.SaveOverride(d, b.ID, "2027-03", E(500)); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = plan.Get(d, u.ID)
+	if dec := b.AmountFor("2027-12"); dec != money.FromFloat(230*season[11]) {
+		t.Errorf("december 2027 %v", dec)
+	}
+	if mar, apr := b.AmountFor("2027-03"), b.AmountFor("2027-04"); mar != E(500) || apr != money.FromFloat(208*season[3]) {
+		t.Errorf("march %v april %v", mar, apr)
+	}
+	if b.Amount != E(230) || b.BaseFor("2027-03") != E(208) {
+		t.Errorf("base %v / %v: an override isn't the base", b.Amount, b.BaseFor("2027-03"))
+	}
+	// Saving the line again keeps the override and the profile.
+	b.Name = "Utilities & heating"
+	if err := plan.Save(d, &b, "2027-11"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = plan.Get(d, u.ID)
+	if b.AmountFor("2027-03") != E(500) || b.Season == nil {
+		t.Errorf("override or profile lost on save: %v %v", b.AmountFor("2027-03"), b.Season)
+	}
+	// A fund puts its flat base aside whatever the season; its limit is
+	// what it holds.
+	now := time.Date(2027, 2, 10, 12, 0, 0, 0, time.UTC)
+	b.Fund, b.StartMonth = true, "2027-01"
+	plan.Save(d, &b, "2027-11")
+	all, _ := plan.List(d, false)
+	l := lineOf(plan.Compute(all, nil, "2027-02", now, plan.LoadSettings(d)), b.ID)
+	if l.FundState == nil || l.FundState.Contribution != E(208) || l.FundState.Available != E(416) {
+		t.Errorf("fund %+v", l.FundState)
+	}
+	if _, err := plan.NormalizeSeason([]float64{1, 2}); err == nil {
+		t.Error("11 months short accepted")
+	}
+}
+
+// Spec test 4: two years with winters twice the rest — the weights average
+// 1.00, January to March come out above 1.5 — and a one-off above the
+// line's 90th percentile, a trip and a planned one-off's payment don't move
+// them. On fewer than 18 months, weights are pulled toward 1.00.
+func TestSuggestSeasonReadsTheLinesPast(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	b := plan.Budget{ID: 1, Name: "Utilities", Kind: "spending", Categories: []string{"utilities"}, Amount: E(200)}
+	var txs []ledger.Tx
+	id := int64(0)
+	add := func(date string, amt float64, tags ...string) {
+		id++
+		txs = append(txs, ledger.Tx{ID: id, Date: date, Kind: "expense", Amount: E(amt), Category: "utilities.heating", Tags: tags})
+	}
+	for y := 2024; y <= 2026; y++ {
+		for m := 1; m <= 12; m++ {
+			date := fmt.Sprintf("%d-%02d-10", y, m)
+			if date >= "2026-12" || date < "2024-12" {
+				continue
+			}
+			amt := 100.0
+			if m <= 3 {
+				amt = 200
+			}
+			add(date, amt)
+		}
+	}
+	add("2025-07-20", 2000)                  // a one-off: above the 90th percentile
+	add("2025-08-05", 500, "trip:rome-2025") // a trip
+	add("2026-06-15", 600)                   // paid a planned one-off
+	exclude := map[int64]bool{id: true}
+	s := plan.SuggestSeason(b, nil, txs, exclude, now)
+	var sum float64
+	for _, x := range s.Weights {
+		sum += x
+	}
+	if sum < 11.9 || sum > 12.1 || s.MonthsUsed != 24 {
+		t.Fatalf("weights %v (sum %v), months %d", s.Weights, sum, s.MonthsUsed)
+	}
+	for m := 0; m < 3; m++ {
+		if s.Weights[m] <= 1.5 {
+			t.Errorf("winter month %d weight %v", m+1, s.Weights[m])
+		}
+	}
+	if s.Weights[6] != s.Weights[4] || s.Weights[7] != s.Weights[4] || s.Weights[5] != s.Weights[4] {
+		t.Errorf("summer months moved by one-offs: %v", s.Weights)
+	}
+	// Twelve months only: the same season, pulled halfway to even.
+	short := plan.SuggestSeason(b, nil, txs, exclude, time.Date(2025, 12, 5, 0, 0, 0, 0, time.UTC))
+	if short.MonthsUsed != 12 || short.Weights[0] >= s.Weights[0] || short.Weights[0] <= 1 {
+		t.Errorf("short history %v (%d months)", short.Weights, short.MonthsUsed)
+	}
+}
+
+// A month can hold both a new base from it on and its own exception, set
+// in either order; a fund or a yearly line takes no exception.
+func TestABaseStepAndAnOverrideShareAMonth(t *testing.T) {
+	d := DB(t)
+	u := saveLine(t, d, plan.Budget{Name: "Utilities", Kind: "spending", Categories: []string{"utilities"}, Amount: E(200)})
+	u.Amount = E(250)
+	if err := plan.Save(d, &u, "2026-12"); err != nil {
+		t.Fatal(err)
+	}
+	if err := plan.SaveOverride(d, u.ID, "2026-12", E(400)); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := plan.Get(d, u.ID)
+	if b.AmountFor("2026-12") != E(400) || b.AmountFor("2027-01") != E(250) || b.Amount != E(250) {
+		t.Fatalf("dec %v jan %v base %v", b.AmountFor("2026-12"), b.AmountFor("2027-01"), b.Amount)
+	}
+	// The other order: an exception first, then a new base from that month.
+	if err := plan.SaveOverride(d, u.ID, "2027-03", E(500)); err != nil {
+		t.Fatal(err)
+	}
+	b.Amount = E(300)
+	plan.Save(d, &b, "2027-03")
+	b, _ = plan.Get(d, u.ID)
+	if b.AmountFor("2027-03") != E(500) || b.AmountFor("2027-04") != E(300) {
+		t.Errorf("mar %v apr %v", b.AmountFor("2027-03"), b.AmountFor("2027-04"))
+	}
+	fund := saveLine(t, d, plan.Budget{Name: "Travel", Kind: "spending", Categories: []string{"travel"}, Fund: true, Amount: E(650)})
+	yearly := saveLine(t, d, plan.Budget{Name: "Car", Kind: "spending", Categories: []string{"transport"}, Period: "yearly", Amount: E(1200)})
+	for _, id := range []int64{fund.ID, yearly.ID} {
+		if err := plan.SaveOverride(d, id, "2027-01", E(1)); err == nil {
+			t.Errorf("line %d took a one-month amount", id)
+		}
+		one := 1.0
+		if _, err := plan.Patch(d, plan.BudgetPatch{ID: id, Amount: &one, FromMonth: "2027-01", Override: true}, time.Now()); err == nil {
+			t.Errorf("patch: line %d took a one-month amount", id)
+		}
 	}
 }

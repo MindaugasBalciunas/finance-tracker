@@ -134,10 +134,12 @@ export interface CashPlan {
 }
 export interface Action { level: 'bad' | 'warn' | 'info'; kind: string; text: string; detail?: string; link?: string; due?: string }
 
-export interface Step { from_month: string; amount: number }
+export interface Step { from_month: string; amount: number; /** that month only */ override?: boolean }
 export interface Budget {
   id: number; name: string; kind: 'fixed' | 'spending' | 'saving'; categories: string[]; tag: string
   period: 'monthly' | 'yearly'; fund: boolean; start_month: string; archived: boolean; sort: number; amount: number; steps: Step[]
+  /** 12 weights, January first, averaging 1.00; null = the same every month. */
+  season?: number[] | null
 }
 export interface MonthCell { month: string; budget: number; spent: number; fund_end?: number }
 export interface Suggestion { amount: number; median: number; p75: number; mean: number; max: number; months: number; lumpy: boolean; basis: string }
@@ -150,6 +152,8 @@ export interface PlanLine extends Budget {
   planned?: PlannedItem[] | null
   /** A fund's planned one-offs ahead and what it must add a month for them. */
   fund_need?: { upcoming: number; by: string; per_month: number; short: boolean }
+  /** Where the month's amount comes from when it isn't the plain step: "this month only", "season × 2.02". */
+  amount_source?: string
 }
 /** plan.PlannedItem: a one-off expense planned on the line that pays it. */
 export interface PlannedItem {

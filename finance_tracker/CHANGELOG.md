@@ -1,5 +1,24 @@
 # Changelog
 
+## 3.9.0 — A budget line can follow the seasons
+
+### Plan → Budget → Edit line
+- **Changes with the season.** Give a monthly line 12 weights, January first, and its amount follows the month every year. Utilities at €208 is about €420 in February and €96 in summer, and the year stays 12 × €208. The weights are scaled to average 1.00 when you save, and each month shows the euros it gets.
+- **Suggest from the past.** Reads the line's last 24 months: each calendar month's median against the year's, without trips, planned one-offs and one-offs of €250 or more. With fewer than 18 months, the suggestion is pulled toward even. On your utilities it suggests about 1.8 for February–March and 0.6 for summer. Nothing changes until you save.
+- **Only this month.** On a monthly line, a new amount can be for the current month only. It beats the season, and next month is back to the line's usual amount. Use it for an exception a planned one-off doesn't fit. Funds and yearly lines take planned one-offs instead.
+- A fund with a season still puts the same amount aside every month. The season shapes what the forecast expects it to spend.
+- The line shows where the month's amount comes from, e.g. "season × 1.76" or "this month only".
+
+### Plan → Forecast
+- Seasonal lines follow their months, e.g. "Utilities · line × 1.76 season".
+
+### Ask CFO and MCP
+- `save_budget` takes `season` (or `no_season`) and `override`. The new `suggest_season` reads a line's profile.
+
+### After updating
+- Going back to an older version keeps working, but it reads a "this month only" amount as lasting from that month on.
+- Utilities has hand-made steps (€420 from February, €150 from April, €120 from May, €400 from November). Set it back to one amount for all months (about €208), then turn on "Changes with the season" and use the suggestion. Otherwise the steps and the season multiply.
+
 ## 3.8.0 — Plan one-off expenses on the line that pays them
 
 ### Plan → Budget

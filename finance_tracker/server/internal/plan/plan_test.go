@@ -39,11 +39,11 @@ func find(r *plan.Report, name string) plan.Line {
 }
 
 func TestAmountForSteps(t *testing.T) {
-	b := plan.Budget{Amount: E(500), Steps: []plan.Step{{"", E(400)}, {"2026-10", E(500)}}}
+	b := plan.Budget{Amount: E(500), Steps: []plan.Step{{FromMonth: "", Amount: E(400)}, {FromMonth: "2026-10", Amount: E(500)}}}
 	if b.AmountFor("2026-09") != E(400) || b.AmountFor("2026-10") != E(500) || b.AmountFor("2027-01") != E(500) {
 		t.Error("steps")
 	}
-	b2 := plan.Budget{Steps: []plan.Step{{"2026-05", E(100)}}}
+	b2 := plan.Budget{Steps: []plan.Step{{FromMonth: "2026-05", Amount: E(100)}}}
 	if b2.AmountFor("2026-01") != E(100) {
 		t.Error("before the first dated step: earliest known amount")
 	}

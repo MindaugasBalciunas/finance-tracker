@@ -620,7 +620,7 @@ func lineOutlook(g *Goal, l plan.Line, now time.Time, used map[int64]money.Cents
 	last := ""
 	for i := 1; i <= n; i++ {
 		m := time.Date(now.Year(), now.Month()+time.Month(i), 1, 0, 0, 0, 0, time.UTC).Format("2006-01")
-		adds += l.Budget.MonthlyShare(l.Budget.AmountFor(m))
+		adds += l.Budget.MonthlyShare(l.Budget.BaseFor(m))
 		last = m
 	}
 	// What the line adds by then, less what its planned one-offs take from

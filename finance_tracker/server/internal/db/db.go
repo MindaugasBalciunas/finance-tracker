@@ -327,6 +327,25 @@ CREATE TABLE IF NOT EXISTS trip_history (
     updated_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS planned_items_line ON planned_items(line_id, date);`,
+	// 25: a budget line's seasonal profile — 12 calendar-month weights
+	// averaging 1.00 that the line's amount is multiplied by every year
+	// (utilities €420 in February, €96 in summer from a €208 base) — and a
+	// step for one month only (override) that beats the profile. '' and 0
+	// for every existing line and step: amounts stay as they are.
+	// budget_amounts is rebuilt so a month can hold both a new base (from
+	// that month on) and that month's own exception: override is part of
+	// the key.
+	`ALTER TABLE budgets ADD COLUMN season TEXT NOT NULL DEFAULT '';  -- JSON [12]float, '' = none
+CREATE TABLE budget_amounts_v25 (
+    budget_id  INTEGER NOT NULL REFERENCES budgets(id) ON DELETE CASCADE,
+    from_month TEXT NOT NULL DEFAULT '',         -- '' = since forever
+    amount     INTEGER NOT NULL,
+    override   INTEGER NOT NULL DEFAULT 0,       -- 1 = this month only, no profile
+    PRIMARY KEY (budget_id, from_month, override)
+);
+INSERT INTO budget_amounts_v25(budget_id, from_month, amount) SELECT budget_id, from_month, amount FROM budget_amounts;
+DROP TABLE budget_amounts;
+ALTER TABLE budget_amounts_v25 RENAME TO budget_amounts;`,
 }
 
 // Open opens (creating if needed) the database at path and brings the schema

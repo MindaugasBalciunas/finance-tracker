@@ -96,6 +96,7 @@ Planning tools (read-only unless noted), the same in Ask CFO:
 | `get_subscriptions` | Cancellable regular charges with yearly cost, new ones, free trials, and your keep / cancel-by verdicts |
 | `get_cash_calendar` | Cash day by day for the next weeks with every bill, transfer, salary and planned one-off of €250 or more on its date, and the tightest day |
 | `get_forecast` | The year ahead month by month; `mode` plan (default: from the budget lines with their steps, each amount with its source), history (from the past year's averages) or both |
+| `suggest_season` | A budget line's seasonal profile from its last 24 months (12 weights, January first) — applied with `save_budget` `season` once you agree |
 | `get_planned_items` | Planned one-off expenses on their lines — planned, paid (with what they cost) or skipped — and payments that look like one paid, to confirm |
 | `save_planned_item` / `delete_planned_item` | **Writes** (read-write token): plan a one-off on a line (it raises a monthly line's limit that month; a fund pays it), change, skip or confirm its payments, or remove it |
 | `get_usage` | How you use the app itself (Settings → Usage, kept on-device): page views and time, bounces, top clicks, pages you hunted for, pages never opened; optionally the raw event log — for layout ideas, not money |

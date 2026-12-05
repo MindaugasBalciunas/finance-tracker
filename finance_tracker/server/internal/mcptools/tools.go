@@ -126,18 +126,21 @@ type renameArgs struct {
 }
 
 type budgetArgs struct {
-	ID         int64     `json:"id,omitempty" jsonschema:"budget line id from get_budget_status; omit to create"`
-	Name       *string   `json:"name,omitempty"`
-	Kind       *string   `json:"kind,omitempty" jsonschema:"fixed | spending | saving"`
-	Categories *[]string `json:"categories,omitempty" jsonschema:"category ids the line covers"`
-	Tag        *string   `json:"tag,omitempty" jsonschema:"tag the line covers, e.g. kids or trip:rome"`
-	Amount     *float64  `json:"amount,omitempty" jsonschema:"EUR per period"`
-	Period     *string   `json:"period,omitempty" jsonschema:"monthly | yearly"`
-	Fund       *bool     `json:"fund,omitempty" jsonschema:"spending lines: carry unspent money over (sinking fund)"`
-	FromMonth  string    `json:"from_month,omitempty" jsonschema:"YYYY-MM the new amount starts (default: this month)"`
-	AllMonths  bool      `json:"all_months,omitempty" jsonschema:"rewrite the amount for every month"`
-	StartMonth *string   `json:"start_month,omitempty" jsonschema:"YYYY-MM the line starts; a fund sets money aside from this month, before it the line is a plain monthly envelope"`
-	Archived   *bool     `json:"archived,omitempty" jsonschema:"retire the line, keeping its history"`
+	ID         int64      `json:"id,omitempty" jsonschema:"budget line id from get_budget_status; omit to create"`
+	Name       *string    `json:"name,omitempty"`
+	Kind       *string    `json:"kind,omitempty" jsonschema:"fixed | spending | saving"`
+	Categories *[]string  `json:"categories,omitempty" jsonschema:"category ids the line covers"`
+	Tag        *string    `json:"tag,omitempty" jsonschema:"tag the line covers, e.g. kids or trip:rome"`
+	Amount     *float64   `json:"amount,omitempty" jsonschema:"EUR per period"`
+	Period     *string    `json:"period,omitempty" jsonschema:"monthly | yearly"`
+	Fund       *bool      `json:"fund,omitempty" jsonschema:"spending lines: carry unspent money over (sinking fund)"`
+	FromMonth  string     `json:"from_month,omitempty" jsonschema:"YYYY-MM the new amount starts (default: this month)"`
+	AllMonths  bool       `json:"all_months,omitempty" jsonschema:"rewrite the amount for every month"`
+	StartMonth *string    `json:"start_month,omitempty" jsonschema:"YYYY-MM the line starts; a fund sets money aside from this month, before it the line is a plain monthly envelope"`
+	Archived   *bool      `json:"archived,omitempty" jsonschema:"retire the line, keeping its history"`
+	Season     *[]float64 `json:"season,omitempty" jsonschema:"monthly lines: 12 weights, January first, scaled to average 1.00 — the amount is the base × the month's weight every year (suggest_season gives one)"`
+	NoSeason   bool       `json:"no_season,omitempty" jsonschema:"remove the seasonal profile"`
+	Override   bool       `json:"override,omitempty" jsonschema:"amount is for from_month only (no profile; the month after goes back to the base); without amount it removes that month's override"`
 }
 
 type salaryRule struct {
@@ -591,9 +594,23 @@ func New(call Caller) *mcp.Server {
 		func(ctx context.Context, r *mcp.CallToolRequest, _ none) (*mcp.CallToolResult, any, error) {
 			return text(call("GET", "/plan/settings", nil, nil))
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "save_budget", Description: "WRITES — read-write token. Creates a budget line (no id) or changes one (only the fields given). An amount change starts this month — past months keep theirs — unless from_month or all_months. Propose changes first and apply the approved ones."},
+	mcp.AddTool(s, &mcp.Tool{Name: "save_budget", Description: "WRITES — read-write token. Creates a budget line (no id) or changes one (only the fields given). An amount change starts this month — past months keep theirs — unless from_month or all_months; override makes it that month only. season sets a seasonal profile (12 weights), no_season removes it. Propose changes first and apply the approved ones."},
 		func(ctx context.Context, r *mcp.CallToolRequest, a budgetArgs) (*mcp.CallToolResult, any, error) {
-			return text(call("PATCH", "/budgets", nil, a))
+			raw, _ := json.Marshal(a)
+			body := map[string]any{}
+			json.Unmarshal(raw, &body)
+			delete(body, "no_season")
+			if a.NoSeason {
+				body["season"] = nil
+			}
+			return text(call("PATCH", "/budgets", nil, body))
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "suggest_season", Description: "A budget line's seasonal profile read from its last 24 complete months (each calendar month's median against the year's, without trips, planned one-offs and single payments above its 90th percentile; pulled toward even on under 18 months): 12 weights, January first, the months used and how. Read-only — it changes nothing; apply it with save_budget season after the owner agrees."},
+		func(ctx context.Context, r *mcp.CallToolRequest, a idArgs) (*mcp.CallToolResult, any, error) {
+			if a.ID <= 0 {
+				return nil, nil, fmt.Errorf("give the budget line's id")
+			}
+			return text(call("GET", fmt.Sprintf("/budgets/%d/season-suggestion", a.ID), nil, nil))
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "delete_budget", Description: "WRITES — read-write token. Deletes a budget line and its history; prefer save_budget with archived=true. Confirm first."},
 		func(ctx context.Context, r *mcp.CallToolRequest, a budgetArgs) (*mcp.CallToolResult, any, error) {

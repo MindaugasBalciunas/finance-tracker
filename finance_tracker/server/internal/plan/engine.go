@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"time"
@@ -75,6 +76,9 @@ type Line struct {
 	// FundNeed: a fund's planned one-offs ahead and what it must add a
 	// month to hold them by the last one's date.
 	FundNeed *FundNeed `json:"fund_need,omitempty"`
+	// AmountSource says where the month's amount comes from when it isn't
+	// the plain step: "this month only" or "season × 2.02".
+	AmountSource string `json:"amount_source,omitempty"`
 }
 
 type FundNeed struct {
@@ -401,17 +405,32 @@ func Compute(budgets []Budget, txs []ledger.Tx, month string, now time.Time, set
 	}
 
 	for i, b := range lines {
+		// A monthly line's limit is its seasonal amount plus the month's
+		// planned one-offs; a fund puts its flat base aside every month (the
+		// season and the one-offs are spent from it).
 		amount := b.AmountFor(month)
-		// A monthly line's limit includes the month's planned one-offs; a
-		// fund's contribution doesn't (the one-offs are spent from it).
 		limit := amount
-		if !b.FundIn(month) {
+		if b.FundIn(month) {
+			amount = b.BaseFor(month)
+			limit = amount
+		} else {
 			limit = b.LimitFor(month)
 		}
 		share := b.MonthlyShare(limit)
 		sp := spent[i]
 		l := Line{Budget: b, MonthlyShare: share, MonthSpent: sp[month], Planned: ItemsIn(b.PlannedItems, b.ID, month)}
-		l.Amount = amount
+		switch {
+		case b.Overridden(month):
+			l.AmountSource = "this month only"
+		case b.Weight(month) != 1:
+			l.AmountSource = fmt.Sprintf("season × %.2f", b.Weight(month))
+			if b.FundIn(month) {
+				l.AmountSource += " (spending; the fund adds its base)"
+			}
+		}
+		// Amount is the line's base for the month — what the editor changes;
+		// Budgeted is what the month gets (season, override, one-offs).
+		l.Amount = b.BaseFor(month)
 		var fundEnd map[string]money.Cents
 		switch {
 		case b.FundIn(month):
@@ -423,7 +442,7 @@ func Compute(budgets []Budget, txs []ledger.Tx, month string, now time.Time, set
 			fundEnd = map[string]money.Cents{}
 			var bal money.Cents
 			for m := start; m <= month; m = addMonths(m, 1) {
-				c := b.MonthlyShare(b.AmountFor(m))
+				c := b.MonthlyShare(b.BaseFor(m))
 				if m == month {
 					fs.Opening, fs.Contribution, fs.Spent = bal, c, sp[m]
 				}
@@ -473,7 +492,7 @@ func Compute(budgets []Budget, txs []ledger.Tx, month string, now time.Time, set
 			l.Budgeted, l.Spent, l.Remaining = limit, sp[month], limit-sp[month]
 		}
 		for _, m := range r.Months {
-			cell := MonthCell{Month: m, Budget: b.MonthlyShare(b.AmountFor(m)), Spent: sp[m]}
+			cell := MonthCell{Month: m, Budget: b.MonthlyShare(b.BaseFor(m)), Spent: sp[m]}
 			if !b.FundIn(m) {
 				cell.Budget = b.MonthlyShare(b.LimitFor(m))
 			}
@@ -488,8 +507,11 @@ func Compute(budgets []Budget, txs []ledger.Tx, month string, now time.Time, set
 			for _, m := range suggestMonths {
 				series = append(series, sp[m].Float())
 			}
-			if s := suggestFrom(series, b.Period, b.Fund); s != nil {
-				if amount <= 0 || math.Abs(s.Amount.Float()-amount.Float())/amount.Float() > 0.15 || (s.Lumpy && !b.Fund && b.Period == "monthly") {
+			// A seasonal line's months differ by design: one flat suggestion
+			// would undo the profile, so the season suggestion stands instead.
+			if s := suggestFrom(series, b.Period, b.Fund); s != nil && b.Season == nil {
+				base := b.BaseFor(month)
+				if base <= 0 || math.Abs(s.Amount.Float()-base.Float())/base.Float() > 0.15 || (s.Lumpy && !b.Fund && b.Period == "monthly") {
 					l.Suggestion = s
 				}
 			}
@@ -621,7 +643,7 @@ func fundNeed(b Budget, month string, available, spentThisMonth money.Cents) *Fu
 			n.PerMonth = (short + money.Cents(months) - 1) / money.Cents(months)
 		}
 	}
-	n.Short = n.PerMonth > b.MonthlyShare(b.AmountFor(addMonths(month, 1))) || (months == 0 && n.PerMonth > 0)
+	n.Short = n.PerMonth > b.MonthlyShare(b.BaseFor(addMonths(month, 1))) || (months == 0 && n.PerMonth > 0)
 	return &n
 }
 

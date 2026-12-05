@@ -19,6 +19,9 @@ import (
 type Step struct {
 	FromMonth string      `json:"from_month"` // '' = since forever
 	Amount    money.Cents `json:"amount"`
+	// Override: the amount for FromMonth only, as it is — no seasonal
+	// profile, and the month after goes back to the line's base.
+	Override bool `json:"override,omitempty"`
 }
 
 type Budget struct {
@@ -32,8 +35,12 @@ type Budget struct {
 	StartMonth string      `json:"start_month"`
 	Archived   bool        `json:"archived"`
 	Sort       int         `json:"sort"`
-	Amount     money.Cents `json:"amount"` // current amount (latest step)
+	Amount     money.Cents `json:"amount"` // current base amount (latest step that isn't a one-month override)
 	Steps      []Step      `json:"steps"`
+	// Season: 12 calendar-month weights (January first) averaging 1.00 that
+	// the base is multiplied by every year; nil = the same every month.
+	// Monthly lines only. A year's total stays 12 × the base.
+	Season *[12]float64 `json:"season"`
 	// Planned: what planned one-offs put on the line, by month, and the
 	// items themselves (filled in by List).
 	Planned      map[string]money.Cents `json:"-"`
@@ -103,21 +110,91 @@ func (b Budget) FundIn(ym string) bool {
 	return b.Fund && (b.StartMonth == "" || ym >= b.StartMonth)
 }
 
-// AmountFor resolves the line's amount in a month from its steps.
-func (b Budget) AmountFor(ym string) money.Cents {
-	if len(b.Steps) == 0 {
+// BaseFor resolves the line's base amount in a month from its steps: the
+// latest step from that month or before, one-month overrides left out. A
+// fund puts this aside every month whatever the season.
+func (b Budget) BaseFor(ym string) money.Cents {
+	var steps []Step
+	for _, s := range b.Steps {
+		if !s.Override {
+			steps = append(steps, s)
+		}
+	}
+	if len(steps) == 0 {
 		return b.Amount
 	}
-	amount, found := b.Steps[0].Amount, false
-	for _, s := range b.Steps {
+	amount, found := steps[0].Amount, false
+	for _, s := range steps {
 		if s.FromMonth <= ym {
 			amount, found = s.Amount, true
 		}
 	}
 	if !found {
-		return b.Steps[0].Amount
+		return steps[0].Amount
 	}
 	return amount
+}
+
+// AmountFor is the line's amount in month ym: a one-month override for
+// that month as it is, else the base times the month's seasonal weight —
+// €208 × 2.02 for utilities in February.
+func (b Budget) AmountFor(ym string) money.Cents {
+	for _, s := range b.Steps {
+		if s.Override && s.FromMonth == ym {
+			return s.Amount
+		}
+	}
+	base := b.BaseFor(ym)
+	if w := b.Weight(ym); w != 1 {
+		return money.FromFloat(base.Float() * w)
+	}
+	return base
+}
+
+// Weight is the seasonal weight for month ym (1 without a profile).
+func (b Budget) Weight(ym string) float64 {
+	if b.Season == nil || b.Period == "yearly" || len(ym) < 7 {
+		return 1
+	}
+	m, err := time.Parse("2006-01", ym[:7])
+	if err != nil {
+		return 1
+	}
+	return b.Season[m.Month()-1]
+}
+
+// Overridden: month ym has a one-month override.
+func (b Budget) Overridden(ym string) bool {
+	for _, s := range b.Steps {
+		if s.Override && s.FromMonth == ym {
+			return true
+		}
+	}
+	return false
+}
+
+// NormalizeSeason checks 12 weights and scales them to average exactly
+// 1.00, so a year's total stays 12 × the base (weights typed to two
+// decimals rarely add up to 12.00 — the spec's own table adds to 11.99).
+func NormalizeSeason(w []float64) (*[12]float64, error) {
+	if len(w) != 12 {
+		return nil, errors.New("a seasonal profile has 12 months")
+	}
+	var sum float64
+	for _, x := range w {
+		if x < 0 || x > 12 {
+			return nil, errors.New("a month's weight is between 0 and 12")
+		}
+		sum += x
+	}
+	if sum <= 0 {
+		return nil, errors.New("a seasonal profile needs some weight")
+	}
+	var out [12]float64
+	for i, x := range w {
+		out[i] = x * 12 / sum
+	}
+	return &out, nil
 }
 
 // MonthlyShare is what the line claims of one month.
@@ -129,15 +206,15 @@ func (b Budget) MonthlyShare(amount money.Cents) money.Cents {
 }
 
 func List(q *sql.DB, includeArchived bool) ([]Budget, error) {
-	rows, err := q.Query(`SELECT id,name,kind,category,tag,period,fund,start_month,archived,sort FROM budgets ORDER BY archived, sort, id`)
+	rows, err := q.Query(`SELECT id,name,kind,category,tag,period,fund,start_month,archived,sort,season FROM budgets ORDER BY archived, sort, id`)
 	if err != nil {
 		return nil, err
 	}
 	var out []Budget
 	for rows.Next() {
 		var b Budget
-		var cats string
-		if err := rows.Scan(&b.ID, &b.Name, &b.Kind, &cats, &b.Tag, &b.Period, &b.Fund, &b.StartMonth, &b.Archived, &b.Sort); err != nil {
+		var cats, season string
+		if err := rows.Scan(&b.ID, &b.Name, &b.Kind, &cats, &b.Tag, &b.Period, &b.Fund, &b.StartMonth, &b.Archived, &b.Sort, &season); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -149,12 +226,20 @@ func List(q *sql.DB, includeArchived bool) ([]Budget, error) {
 		if b.Categories == nil {
 			b.Categories = []string{}
 		}
+		if season != "" {
+			var w []float64
+			if json.Unmarshal([]byte(season), &w) == nil {
+				if n, err := NormalizeSeason(w); err == nil {
+					b.Season = n
+				}
+			}
+		}
 		if !b.Archived || includeArchived {
 			out = append(out, b)
 		}
 	}
 	rows.Close()
-	steps, err := q.Query(`SELECT budget_id, from_month, amount FROM budget_amounts ORDER BY budget_id, from_month`)
+	steps, err := q.Query(`SELECT budget_id, from_month, amount, override FROM budget_amounts ORDER BY budget_id, from_month`)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +248,7 @@ func List(q *sql.DB, includeArchived bool) ([]Budget, error) {
 	for steps.Next() {
 		var id int64
 		var s Step
-		steps.Scan(&id, &s.FromMonth, &s.Amount)
+		steps.Scan(&id, &s.FromMonth, &s.Amount, &s.Override)
 		byID[id] = append(byID[id], s)
 	}
 	for i := range out {
@@ -171,8 +256,10 @@ func List(q *sql.DB, includeArchived bool) ([]Budget, error) {
 		if out[i].Steps == nil {
 			out[i].Steps = []Step{}
 		}
-		if n := len(out[i].Steps); n > 0 {
-			out[i].Amount = out[i].Steps[n-1].Amount
+		for _, st := range out[i].Steps {
+			if !st.Override {
+				out[i].Amount = st.Amount
+			}
 		}
 	}
 	items, err := ListPlanned(q)
@@ -214,6 +301,19 @@ func Save(d *sql.DB, b *Budget, fromMonth string) error {
 	if b.Kind != "spending" {
 		b.Fund = false
 	}
+	if b.Period == "yearly" {
+		b.Season = nil // a yearly amount has no months to weight
+	}
+	season := ""
+	if b.Season != nil {
+		n, err := NormalizeSeason(b.Season[:])
+		if err != nil {
+			return err
+		}
+		b.Season = n
+		raw, _ := json.Marshal(n)
+		season = string(raw)
+	}
 	tx, err := d.Begin()
 	if err != nil {
 		return err
@@ -221,15 +321,15 @@ func Save(d *sql.DB, b *Budget, fromMonth string) error {
 	defer tx.Rollback()
 	cats := strings.Join(b.Categories, ",")
 	if b.ID == 0 {
-		res, err := tx.Exec(`INSERT INTO budgets(name,kind,category,tag,period,fund,start_month,archived,sort,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-			b.Name, b.Kind, cats, b.Tag, b.Period, b.Fund, b.StartMonth, b.Archived, b.Sort, db.Now())
+		res, err := tx.Exec(`INSERT INTO budgets(name,kind,category,tag,period,fund,start_month,archived,sort,season,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			b.Name, b.Kind, cats, b.Tag, b.Period, b.Fund, b.StartMonth, b.Archived, b.Sort, season, db.Now())
 		if err != nil {
 			return err
 		}
 		b.ID, _ = res.LastInsertId()
 		fromMonth = ""
-	} else if _, err := tx.Exec(`UPDATE budgets SET name=?,kind=?,category=?,tag=?,period=?,fund=?,start_month=?,archived=?,sort=? WHERE id=?`,
-		b.Name, b.Kind, cats, b.Tag, b.Period, b.Fund, b.StartMonth, b.Archived, b.Sort, b.ID); err != nil {
+	} else if _, err := tx.Exec(`UPDATE budgets SET name=?,kind=?,category=?,tag=?,period=?,fund=?,start_month=?,archived=?,sort=?,season=? WHERE id=?`,
+		b.Name, b.Kind, cats, b.Tag, b.Period, b.Fund, b.StartMonth, b.Archived, b.Sort, season, b.ID); err != nil {
 		return err
 	}
 	// A line that is archived or no longer spending can't pay for a goal:
@@ -239,15 +339,48 @@ func Save(d *sql.DB, b *Budget, fromMonth string) error {
 			return err
 		}
 	}
+	// A new amount for every month rewrites the steps; one-month overrides
+	// are exceptions on top and stay.
 	if fromMonth == "" {
-		if _, err := tx.Exec(`DELETE FROM budget_amounts WHERE budget_id=?`, b.ID); err != nil {
+		if _, err := tx.Exec(`DELETE FROM budget_amounts WHERE budget_id=? AND override=0`, b.ID); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.Exec(`INSERT OR REPLACE INTO budget_amounts(budget_id,from_month,amount) VALUES(?,?,?)`, b.ID, fromMonth, int64(b.Amount)); err != nil {
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO budget_amounts(budget_id,from_month,amount,override) VALUES(?,?,?,0)`, b.ID, fromMonth, int64(b.Amount)); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// SaveOverride sets the line's amount for one month only: it beats the
+// seasonal profile that month, and the month after goes back to the base —
+// for an exception a planned one-off doesn't fit.
+//
+// Not on a fund (it puts the same amount aside every month: plan a one-off
+// on it instead) or a yearly line (its amount is the year's).
+func SaveOverride(d *sql.DB, id int64, month string, amount money.Cents) error {
+	if _, err := time.Parse("2006-01", month); err != nil {
+		return errors.New("an override is for one month (YYYY-MM)")
+	}
+	var fund bool
+	var period string
+	if err := d.QueryRow(`SELECT fund, period FROM budgets WHERE id=?`, id).Scan(&fund, &period); err != nil {
+		return errors.New("no budget line with that id")
+	}
+	if fund || period == "yearly" {
+		return errors.New("a fund or a yearly line has no one-month amount — plan a one-off on it instead")
+	}
+	if amount < 0 {
+		return errors.New("amount must be positive")
+	}
+	_, err := d.Exec(`INSERT OR REPLACE INTO budget_amounts(budget_id,from_month,amount,override) VALUES(?,?,?,1)`, id, month, int64(amount))
+	return err
+}
+
+// ClearOverride removes a one-month override.
+func ClearOverride(d *sql.DB, id int64, month string) error {
+	_, err := d.Exec(`DELETE FROM budget_amounts WHERE budget_id=? AND from_month=? AND override=1`, id, month)
+	return err
 }
 
 // Delete removes a line and its planned one-offs; goals it funded go back

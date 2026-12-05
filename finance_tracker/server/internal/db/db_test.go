@@ -239,6 +239,11 @@ func TestMortgagePaymentsGetTheirPrincipalBack(t *testing.T) {
 		 (265,'2026-04-17','expense',130000,'swed','housing.mortgage','','House payment','','import','` + now + `','` + now + `'),
 		 (175,'2026-03-16','expense',128788,'revolut','housing.mortgage','','House payment','','import','` + now + `','` + now + `')`,
 		// Back to before migration 22: later migrations undone first.
+		`CREATE TABLE ba_v1 (budget_id INTEGER NOT NULL REFERENCES budgets(id) ON DELETE CASCADE, from_month TEXT NOT NULL DEFAULT '', amount INTEGER NOT NULL, PRIMARY KEY (budget_id, from_month))`,
+		`INSERT INTO ba_v1 SELECT budget_id, from_month, amount FROM budget_amounts`,
+		`DROP TABLE budget_amounts`,
+		`ALTER TABLE ba_v1 RENAME TO budget_amounts`,
+		`ALTER TABLE budgets DROP COLUMN season`,
 		`DROP TABLE planned_items`,
 		`ALTER TABLE goals DROP COLUMN funding_line_id`,
 		`PRAGMA user_version = 21`,
@@ -313,6 +318,11 @@ func TestMortgageFixLeavesABookWithoutTheLoanAlone(t *testing.T) {
 		`INSERT OR IGNORE INTO categories(id,parent,name,kind) VALUES('housing',NULL,'Housing','expense'),('housing.mortgage','housing','Mortgage','expense'),('housing.mortgage_interest','housing','Mortgage interest','expense'),('transfer',NULL,'Transfer','transfer'),('transfer.debt','transfer','Debt','transfer')`,
 		`INSERT INTO transactions(id,date,kind,amount,account_id,category,source,created_at,updated_at) VALUES(265,'2026-04-17','expense',128788,'swed','housing.mortgage','import','x','x')`,
 		// Back to before migration 22: later migrations undone first.
+		`CREATE TABLE ba_v1 (budget_id INTEGER NOT NULL REFERENCES budgets(id) ON DELETE CASCADE, from_month TEXT NOT NULL DEFAULT '', amount INTEGER NOT NULL, PRIMARY KEY (budget_id, from_month))`,
+		`INSERT INTO ba_v1 SELECT budget_id, from_month, amount FROM budget_amounts`,
+		`DROP TABLE budget_amounts`,
+		`ALTER TABLE ba_v1 RENAME TO budget_amounts`,
+		`ALTER TABLE budgets DROP COLUMN season`,
 		`DROP TABLE planned_items`,
 		`ALTER TABLE goals DROP COLUMN funding_line_id`,
 		`PRAGMA user_version = 21`,

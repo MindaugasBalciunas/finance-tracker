@@ -28,6 +28,12 @@ type BudgetPatch struct {
 	Amount     *float64  `json:"amount"` // EUR per period
 	FromMonth  string    `json:"from_month"`
 	AllMonths  bool      `json:"all_months"`
+	// Season: 12 weights (January first) to set the seasonal profile, null
+	// to remove it, absent to keep it.
+	Season json.RawMessage `json:"season"`
+	// Override: Amount is for FromMonth only (no profile, the month after
+	// goes back to the base); with Amount null it removes that override.
+	Override bool `json:"override"`
 }
 
 // Get returns one budget line, archived or not.
@@ -80,6 +86,35 @@ func Patch(d *sql.DB, p BudgetPatch, now time.Time) (Budget, error) {
 	if p.Archived != nil {
 		b.Archived = *p.Archived
 	}
+	if len(p.Season) > 0 {
+		if string(p.Season) == "null" {
+			b.Season = nil
+		} else {
+			var w []float64
+			if err := json.Unmarshal(p.Season, &w); err != nil {
+				return Budget{}, errors.New("a seasonal profile is 12 numbers, January first")
+			}
+			n, err := NormalizeSeason(w)
+			if err != nil {
+				return Budget{}, err
+			}
+			if b.Period == "yearly" {
+				return Budget{}, errors.New("a yearly line has no months to weight")
+			}
+			b.Season = n
+		}
+	}
+	if p.Override {
+		if b.ID == 0 {
+			return Budget{}, errors.New("set the line up first, then a month's exception")
+		}
+		if _, err := time.Parse("2006-01", p.FromMonth); err != nil {
+			return Budget{}, errors.New("an override is for one month: from_month YYYY-MM")
+		}
+		if b.Fund || b.Period == "yearly" {
+			return Budget{}, errors.New("a fund or a yearly line has no one-month amount — plan a one-off on it instead")
+		}
+	}
 	for _, m := range []string{b.StartMonth, p.FromMonth} {
 		if _, err := time.Parse("2006-01", m); m != "" && err != nil {
 			return Budget{}, errors.New("months are YYYY-MM")
@@ -94,11 +129,15 @@ func Patch(d *sql.DB, p BudgetPatch, now time.Time) (Budget, error) {
 	}
 	// Keep the amount history unless the amount changes; a change starts in
 	// FromMonth (this month by default) or, with AllMonths, replaces it all.
+	// (One-month overrides aren't the base: saving the line rewrites the
+	// latest base step, never an override.)
 	from := ""
-	if n := len(b.Steps); n > 0 {
-		from = b.Steps[n-1].FromMonth
+	for _, st := range b.Steps {
+		if !st.Override {
+			from = st.FromMonth
+		}
 	}
-	if p.Amount != nil {
+	if p.Amount != nil && !p.Override {
 		if *p.Amount < 0 {
 			return Budget{}, errors.New("amount must be positive")
 		}
@@ -117,6 +156,17 @@ func Patch(d *sql.DB, p BudgetPatch, now time.Time) (Budget, error) {
 	}
 	if err := Save(d, &b, from); err != nil {
 		return Budget{}, err
+	}
+	if p.Override {
+		var err error
+		if p.Amount == nil {
+			err = ClearOverride(d, b.ID, p.FromMonth)
+		} else {
+			err = SaveOverride(d, b.ID, p.FromMonth, money.FromFloat(*p.Amount))
+		}
+		if err != nil {
+			return Budget{}, err
+		}
 	}
 	return Get(d, b.ID)
 }

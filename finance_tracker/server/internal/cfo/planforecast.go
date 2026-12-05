@@ -376,11 +376,17 @@ func PlanForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario, o PlanOpt
 // stepSource names where a line's amount in month m comes from: a step
 // the owner planned after this month, or the line as it stands.
 func stepSource(b plan.Budget, thisM, m string) string {
+	if b.Overridden(m) {
+		return "this month only"
+	}
 	src := "line"
 	for _, s := range b.Steps {
-		if s.FromMonth > thisM && s.FromMonth <= m {
+		if !s.Override && s.FromMonth > thisM && s.FromMonth <= m {
 			src = "step from " + s.FromMonth
 		}
+	}
+	if w := b.Weight(m); w != 1 {
+		src += fmt.Sprintf(" × %.2f season", w)
 	}
 	return src
 }

@@ -21,8 +21,12 @@ func seed(t *testing.T, d *sql.DB) {
 	Bal(t, d, "swed", "2026-09-30", 1234.56)
 	r := ledger.Rule{Pattern: "lidl", SetCategory: "food.groceries", AddTags: []string{"x"}, Enabled: true}
 	ledger.SaveRule(d, &r)
-	b := plan.Budget{Name: "Food", Kind: "spending", Categories: []string{"food"}, Amount: E(400)}
+	season := [12]float64{2, 2, 1.5, 1, 1, 0.5, 0.5, 0.5, 0.5, 0.5, 1, 1}
+	b := plan.Budget{Name: "Food", Kind: "spending", Categories: []string{"food"}, Amount: E(400), Season: &season}
 	plan.Save(d, &b, "")
+	if err := plan.SaveOverride(d, b.ID, "2027-03", E(500)); err != nil {
+		t.Fatal(err)
+	}
 	d.Exec(`INSERT INTO settings(key,value) VALUES('ai','{"api_key":"sk-secret","model":"claude-opus-5-5","enabled":true}')`)
 	d.Exec(`INSERT INTO settings(key,value) VALUES('auth','{"pin_hash":"h","enabled":true}')`)
 	d.Exec(`INSERT INTO settings(key,value) VALUES('bank','{"private_key_pem":"PEM"}')`)

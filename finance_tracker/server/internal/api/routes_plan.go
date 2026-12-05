@@ -150,6 +150,8 @@ func (s *Server) planRoutes() {
 		var in struct {
 			plan.Budget
 			FromMonth string `json:"from_month"`
+			// Season absent keeps the line's profile, null removes it.
+			Season json.RawMessage `json:"season"`
 		}
 		if err := decode(r, &in); err != nil {
 			return nil, err
@@ -158,8 +160,51 @@ func (s *Server) planRoutes() {
 		if r.PathValue("id") != "" {
 			b.ID, _ = idParam(r, "id")
 		}
+		switch {
+		case len(in.Season) == 0 && b.ID != 0:
+			if cur, err := plan.Get(s.DB, b.ID); err == nil {
+				b.Season = cur.Season
+			}
+		case len(in.Season) > 0 && string(in.Season) != "null":
+			var w []float64
+			if err := json.Unmarshal(in.Season, &w); err != nil {
+				return nil, bad("a seasonal profile is 12 numbers, January first")
+			}
+			n, err := plan.NormalizeSeason(w)
+			if err != nil {
+				return nil, bad(err.Error())
+			}
+			b.Season = n
+		}
 		return b, plan.Save(s.DB, &b, in.FromMonth)
 	}
+	// A seasonal profile read from the line's past, to offer — it changes
+	// nothing until applied.
+	s.handle("GET /api/budgets/{id}/season-suggestion", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		id, err := idParam(r, "id")
+		if err != nil {
+			return nil, err
+		}
+		b, err := plan.Get(s.DB, id)
+		if err != nil {
+			return nil, notFound(err.Error())
+		}
+		now := time.Now()
+		txs, err := ledger.All(s.DB, ledger.Filter{From: now.AddDate(-2, -1, 0).Format("2006-01-02")})
+		if err != nil {
+			return nil, err
+		}
+		exclude := map[int64]bool{}
+		if items, err := plan.ListPlanned(s.DB); err == nil {
+			for _, p := range items {
+				for _, t := range p.MatchedTxIDs {
+					exclude[t] = true
+				}
+			}
+		}
+		all, _ := plan.List(s.DB, false)
+		return plan.SuggestSeason(b, all, txs, exclude, now), nil
+	})
 	s.handle("POST /api/budgets", saveBudget)
 	s.handle("PUT /api/budgets/{id}", saveBudget)
 	s.handle("DELETE /api/budgets/{id}", func(w http.ResponseWriter, r *http.Request) (any, error) {

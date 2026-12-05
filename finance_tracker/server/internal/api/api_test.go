@@ -1390,3 +1390,51 @@ func TestDipOneTickerOnePlan(t *testing.T) {
 		t.Fatalf("%d %s", code, raw)
 	}
 }
+
+// A seasonal profile set through PATCH survives a full PUT that doesn't
+// mention it (the Budget editor's save), goes with season: null, and a
+// month's override set through PATCH is that month only.
+func TestSeasonalProfileThroughTheAPI(t *testing.T) {
+	_, c := newServer(t)
+	var b struct {
+		ID     int64        `json:"id"`
+		Season *[12]float64 `json:"season"`
+	}
+	w := []float64{2, 2, 2, 1, 1, 0.5, 0.5, 0.5, 0.5, 0.5, 1, 1.5}
+	c.ok("PATCH", "/budgets", map[string]any{"name": "Utilities", "kind": "spending", "categories": []string{"utilities"}, "amount": 200, "season": w}, &b)
+	if b.Season == nil || b.Season[0] < 1.8 { // scaled to average 1.00 (these add to 13)
+		t.Fatalf("season %+v", b.Season)
+	}
+	c.ok("PUT", fmt.Sprintf("/budgets/%d", b.ID), map[string]any{"name": "Utilities", "kind": "spending", "categories": []string{"utilities"}, "amount": 200}, nil)
+	var got struct {
+		Season *[12]float64 `json:"season"`
+		Steps  []struct {
+			FromMonth string `json:"from_month"`
+			Override  bool   `json:"override"`
+		} `json:"steps"`
+	}
+	var all []json.RawMessage
+	c.ok("GET", "/budgets", nil, &all)
+	json.Unmarshal(all[0], &got)
+	if got.Season == nil {
+		t.Fatal("a PUT without season dropped the profile")
+	}
+	c.ok("PATCH", "/budgets", map[string]any{"id": b.ID, "amount": 500, "from_month": "2027-03", "override": true}, nil)
+	c.ok("PATCH", "/budgets", map[string]any{"id": b.ID, "season": nil}, nil)
+	c.ok("GET", "/budgets", nil, &all)
+	got.Season = nil
+	json.Unmarshal(all[0], &got)
+	if got.Season != nil || len(got.Steps) != 2 || !got.Steps[1].Override {
+		t.Errorf("after null: %+v", got)
+	}
+	var sugg struct {
+		Weights [12]float64 `json:"weights"`
+	}
+	c.ok("GET", fmt.Sprintf("/budgets/%d/season-suggestion", b.ID), nil, &sugg)
+	if sugg.Weights[0] != 1 {
+		t.Errorf("no history should suggest even: %v", sugg.Weights)
+	}
+	if code, _ := c.do("PATCH", "/budgets", map[string]any{"id": b.ID, "season": []float64{1, 2}}); code != 400 {
+		t.Errorf("a short profile: %d", code)
+	}
+}

@@ -65,7 +65,7 @@ func YearlyCosts(d *sql.DB, now time.Time) ([]YearlyCost, error) {
 		}
 		for _, b := range budgets {
 			if b.ID == c.FundID {
-				have := b.MonthlyShare(b.AmountFor(month))
+				have := b.MonthlyShare(b.BaseFor(month))
 				c.Covered = have >= need[b.ID]
 				if !c.Covered {
 					c.Shortfall = need[b.ID] - have
