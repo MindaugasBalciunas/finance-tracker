@@ -238,6 +238,8 @@ func TestMortgagePaymentsGetTheirPrincipalBack(t *testing.T) {
 		 (52576,'2023-01-13','transfer',117000,'swed','transfer.debt','Evelina','Lizingas',',evelina,','import','` + now + `','` + now + `'),
 		 (265,'2026-04-17','expense',130000,'swed','housing.mortgage','','House payment','','import','` + now + `','` + now + `'),
 		 (175,'2026-03-16','expense',128788,'revolut','housing.mortgage','','House payment','','import','` + now + `','` + now + `')`,
+		// Back to before migration 22: later migrations undone first.
+		`ALTER TABLE goals DROP COLUMN funding_line_id`,
 		`PRAGMA user_version = 21`,
 	} {
 		if _, err := d.Exec(q); err != nil {
@@ -309,6 +311,8 @@ func TestMortgageFixLeavesABookWithoutTheLoanAlone(t *testing.T) {
 		`INSERT OR IGNORE INTO accounts(id,name,kind,created_at,updated_at) VALUES('swed','Swedbank','checking','x','x')`,
 		`INSERT OR IGNORE INTO categories(id,parent,name,kind) VALUES('housing',NULL,'Housing','expense'),('housing.mortgage','housing','Mortgage','expense'),('housing.mortgage_interest','housing','Mortgage interest','expense'),('transfer',NULL,'Transfer','transfer'),('transfer.debt','transfer','Debt','transfer')`,
 		`INSERT INTO transactions(id,date,kind,amount,account_id,category,source,created_at,updated_at) VALUES(265,'2026-04-17','expense',128788,'swed','housing.mortgage','import','x','x')`,
+		// Back to before migration 22: later migrations undone first.
+		`ALTER TABLE goals DROP COLUMN funding_line_id`,
 		`PRAGMA user_version = 21`,
 	} {
 		if _, err := d.Exec(q); err != nil {

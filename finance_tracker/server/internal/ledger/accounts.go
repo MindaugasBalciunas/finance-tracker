@@ -93,17 +93,21 @@ var pillar3Re = regexp.MustCompile(`(?i)(^|[^\pL\pN])(iii|3|3rd|third|treč|trec
 // lives in balances like every other account; these terms drive the
 // amortisation schedule and the rate-reset reminder.
 type LoanDetails struct {
-	Lender         string  `json:"lender,omitempty"`
-	AssetID        string  `json:"asset_id,omitempty"` // the account it is secured on
-	BaseRate       float64 `json:"base_rate"`          // e.g. 6M EURIBOR, %
-	BaseRateName   string  `json:"base_rate_name,omitempty"`
-	Margin         float64 `json:"margin"` // %
-	RateResetDate  string  `json:"rate_reset_date,omitempty"`
-	MonthlyPayment float64 `json:"monthly_payment"`
-	PaymentDay     int     `json:"payment_day,omitempty"`
-	EndDate        string  `json:"end_date,omitempty"`
-	StartDate      string  `json:"start_date,omitempty"`
-	StartPrincipal float64 `json:"start_principal,omitempty"`
+	Lender        string  `json:"lender,omitempty"`
+	AssetID       string  `json:"asset_id,omitempty"` // the account it is secured on
+	BaseRate      float64 `json:"base_rate"`          // e.g. 6M EURIBOR, %
+	BaseRateName  string  `json:"base_rate_name,omitempty"`
+	Margin        float64 `json:"margin"` // %
+	RateResetDate string  `json:"rate_reset_date,omitempty"`
+	// ForecastBaseRate: the base rate expected at the next reset (today's
+	// 6M EURIBOR, say), so the forecast re-prices the payment from then on.
+	// 0 = not set: the forecast keeps today's payment.
+	ForecastBaseRate float64 `json:"forecast_base_rate,omitempty"`
+	MonthlyPayment   float64 `json:"monthly_payment"`
+	PaymentDay       int     `json:"payment_day,omitempty"`
+	EndDate          string  `json:"end_date,omitempty"`
+	StartDate        string  `json:"start_date,omitempty"`
+	StartPrincipal   float64 `json:"start_principal,omitempty"`
 }
 
 func (a *Account) normalize() {

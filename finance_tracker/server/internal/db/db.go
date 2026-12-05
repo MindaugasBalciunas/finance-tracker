@@ -299,6 +299,12 @@ CREATE TABLE IF NOT EXISTS trip_history (
 	`ALTER TABLE transactions ADD COLUMN need TEXT NOT NULL DEFAULT '' CHECK (need IN ('','must','optional'));`,
 	// 22: mortgage principal back to the loan's start — see MortgagePrincipalFix.
 	MortgagePrincipalFix,
+	// 23: a goal saved for from a budget line's fund (the Italy trip from
+	// Travel): the forecast stops adding the goal on top of the line, and
+	// its progress counts the fund. 0 = not linked (every existing goal),
+	// which keeps today's behaviour. No foreign key, so older backups
+	// restore as they are; deleting a line clears its links.
+	`ALTER TABLE goals ADD COLUMN funding_line_id INTEGER NOT NULL DEFAULT 0;  -- budgets.id, 0 = none`,
 }
 
 // Open opens (creating if needed) the database at path and brings the schema

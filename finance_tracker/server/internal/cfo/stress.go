@@ -372,13 +372,7 @@ func loanRises(loans []wealth.LoanView, pp float64, next string) []loanRise {
 	if pp == 0 {
 		return nil
 	}
-	annuity := func(bal, ratePct float64, n int) float64 {
-		r := ratePct / 100 / 12
-		if r <= 0 {
-			return bal / float64(n)
-		}
-		return bal * r / (1 - math.Pow(1+r, -float64(n)))
-	}
+	annuity := wealth.Annuity
 	var out []loanRise
 	for _, l := range loans {
 		if l.Details.BaseRate == 0 || l.MonthsLeft <= 0 || l.Balance <= 0 {

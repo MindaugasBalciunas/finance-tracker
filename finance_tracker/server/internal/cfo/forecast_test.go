@@ -45,7 +45,7 @@ func TestCashForecast(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c, err := cfo.CompareForecast(d, now, 6, &cfo.Scenario{EverydayPct: -10, From: "2026-11"})
+	c, err := cfo.CompareForecast(d, now, 6, cfo.ModeHistory, &cfo.Scenario{EverydayPct: -10, From: "2026-11"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestCashForecast(t *testing.T) {
 		t.Error("no summary")
 	}
 	// Leaving a goal out removes it.
-	c2, _ := cfo.CompareForecast(d, now, 6, &cfo.Scenario{SkipGoals: []int64{bike.ID}})
+	c2, _ := cfo.CompareForecast(d, now, 6, cfo.ModeHistory, &cfo.Scenario{SkipGoals: []int64{bike.ID}})
 	if len(c2.Scenario.Months[3].Dated) != 0 {
 		t.Errorf("skipped goal still dated: %+v", c2.Scenario.Months[3].Dated)
 	}
@@ -96,7 +96,7 @@ func TestCashForecast(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"gross":9000,"from":"2026-11"}`), &sc); err != nil || sc.Gross != E(9000) {
 		t.Fatalf("scenario gross %v %v", sc.Gross, err)
 	}
-	c3, _ := cfo.CompareForecast(d, now, 6, &sc)
+	c3, _ := cfo.CompareForecast(d, now, 6, cfo.ModeHistory, &sc)
 	if c3.Scenario.Months[0].Income != oct.Income || c3.Scenario.Months[1].Income != plan.LTNetSalary(E(9000), 0) {
 		t.Errorf("gross scenario income %v / %v", c3.Scenario.Months[0].Income, c3.Scenario.Months[1].Income)
 	}

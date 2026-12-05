@@ -268,6 +268,44 @@ fc = api('/forecast')['baseline']
 for i, m in enumerate(fc['months']):
     start = fc['cash'] if i == 0 else fc['months'][i - 1]['end']
     eq(f"Forecast {m['month']} end = start + net", start + m['net'], m['end'], 0.05)
+# Plan mode (the default since 3.7.0): every full month's fixed and saving
+# are the lines' steps read straight from budget_amounts — the amount from
+# the latest step at or before that month — unless the loan is re-priced
+# after a reset; the parts add up to net; goals paid from a line's fund
+# are never added on top of it.
+if fc.get('mode') == 'plan':
+    lines = db.execute("SELECT id, kind, period FROM budgets WHERE archived=0").fetchall()
+    steps = {}
+    for bid, fm, amt in db.execute("SELECT budget_id, from_month, amount FROM budget_amounts ORDER BY budget_id, from_month"):
+        steps.setdefault(bid, []).append((fm, amt / 100))
+    def amount_in(bid, m):
+        ss = steps.get(bid, [])
+        v = ss[0][1] if ss else 0
+        for fm, a in ss:
+            if fm <= m:
+                v = a
+        return v
+    names = dict(db.execute("SELECT name, id FROM budgets WHERE archived=0").fetchall())
+    loan_reset = any('forecast_base_rate' in (d or '') for (d,) in db.execute("SELECT details FROM accounts WHERE kind='loan' AND archived=0"))
+    for m in fc['months'][1:]:
+        for kind, key in (('fixed', 'fixed'), ('saving', 'saving')):
+            # A month the loan is re-priced in carries the computed difference
+            # on the loan line: checked as steps + that line's difference.
+            reset_extra = 0
+            if kind == 'fixed' and loan_reset:
+                for x in (m.get('lines') or []):
+                    if x['kind'] == 'fixed' and x['source'] == 'loan reset':
+                        bid = names.get(x['name'])
+                        reset_extra += x['amount'] - amount_in(bid, m['month'])
+            want = sum((amount_in(bid, m['month']) / (12 if per == 'yearly' else 1)) for bid, k, per in lines if k == kind)
+            eq(f"Plan forecast {m['month']} {kind} = steps", want + reset_extra, m[key], 0.05)
+        parts = m['income'] - m['fixed'] - m['saving'] - (m.get('spending') or 0) - (m.get('other') or 0) - sum(x['amount'] for x in (m.get('dated') or []))
+        eq(f"Plan forecast {m['month']} net = its parts", parts, m['net'], 0.05)
+    for m in fc['months']:
+        for kind in ('fixed', 'saving', 'spending', 'other'):
+            eq(f"Plan forecast {m['month']} {kind} = its lines", sum(x['amount'] for x in (m.get('lines') or []) if x['kind'] == kind), m.get(kind) or 0, 0.05)
+    linked = {gid for (gid,) in db.execute("SELECT id FROM goals WHERE status='active' AND funding_line_id<>0")}
+    check('Plan forecast leaves out goals paid from a line', not any(x.get('id') in linked for m in fc['months'] for x in (m.get('dated') or []) if x['kind'] == 'goal'), 'a linked goal is in the forecast')
 pl = api(f'/plan?month={cur}')
 eq('Forecast this month: income still to come', max(0, pl['income_base'] - pl['income_actual']), fc['months'][0]['income'], 0.05)
 p = ov['plan']

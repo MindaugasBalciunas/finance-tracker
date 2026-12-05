@@ -198,6 +198,13 @@ func Save(d *sql.DB, b *Budget, fromMonth string) error {
 		b.Name, b.Kind, cats, b.Tag, b.Period, b.Fund, b.StartMonth, b.Archived, b.Sort, b.ID); err != nil {
 		return err
 	}
+	// A line that is archived or no longer spending can't pay for a goal:
+	// the goal goes back to the month's left over, in the forecast too.
+	if b.Archived || b.Kind != "spending" {
+		if _, err := tx.Exec(`UPDATE goals SET funding_line_id=0 WHERE funding_line_id=?`, b.ID); err != nil {
+			return err
+		}
+	}
 	if fromMonth == "" {
 		if _, err := tx.Exec(`DELETE FROM budget_amounts WHERE budget_id=?`, b.ID); err != nil {
 			return err
@@ -209,9 +216,21 @@ func Save(d *sql.DB, b *Budget, fromMonth string) error {
 	return tx.Commit()
 }
 
+// Delete removes a line; goals it funded go back to being funded from the
+// month's left over.
 func Delete(d *sql.DB, id int64) error {
-	_, err := d.Exec(`DELETE FROM budgets WHERE id=?`, id)
-	return err
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM budgets WHERE id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE goals SET funding_line_id=0 WHERE funding_line_id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Settings drive the income base the plan measures against.

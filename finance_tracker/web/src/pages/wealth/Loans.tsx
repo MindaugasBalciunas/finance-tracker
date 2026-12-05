@@ -18,10 +18,10 @@ import { DateInput } from '../../components/DateInput'
 /** Structured loan terms (replaces hand-edited JSON). */
 type Num = number | string // raw text while typing ("3." must survive), a number once saved
 type LoanTerms = {
-  lender?: string; asset_id?: string; base_rate_name?: string; base_rate?: Num; margin?: Num; rate_reset_date?: string
+  lender?: string; asset_id?: string; base_rate_name?: string; base_rate?: Num; margin?: Num; rate_reset_date?: string; forecast_base_rate?: Num
   monthly_payment?: Num; payment_day?: Num; start_date?: string; start_principal?: Num; end_date?: string
 }
-const LOAN_NUMS = ['base_rate', 'margin', 'monthly_payment', 'payment_day', 'start_principal'] as const
+const LOAN_NUMS = ['base_rate', 'margin', 'monthly_payment', 'payment_day', 'start_principal', 'forecast_base_rate'] as const
 const toNum = (v?: Num) => (v == null || v === '' ? undefined : parseNum(String(v)) ?? NaN)
 
 /** Numbers as numbers; rejects anything that isn't one. */
@@ -62,6 +62,11 @@ export function LoanFields({ d, onChange }: { d: LoanTerms; onChange: (d: LoanTe
         <Field label="Rate resets on" hint={rate > 0 ? `Rate now ${rate.toFixed(2)}%` : undefined}><input {...txt('rate_reset_date', 'date')} /></Field>
         <Field label="Monthly payment €" hint="Empty = computed from the end date"><input {...num('monthly_payment')} /></Field>
       </div>
+      {d.rate_reset_date && (
+        <Field label="Base % expected at the reset" hint="The forecast re-prices the payment from the month after. Empty = keeps today's payment.">
+          <input {...num('forecast_base_rate')} placeholder="3.07" />
+        </Field>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <Field label="Started"><input {...txt('start_date', 'date')} /></Field>
         <Field label="Ends"><input {...txt('end_date', 'date')} /></Field>

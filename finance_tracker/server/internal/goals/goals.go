@@ -49,6 +49,22 @@ type Goal struct {
 	Outlook *Outlook `json:"outlook,omitempty"`
 	// Held: where the saved money sits — set aside in savings accounts.
 	Held []Held `json:"held,omitempty"`
+	// FundingLineID: the budget line whose fund pays for the goal (Travel
+	// for a trip), 0 = funded from what is left over at month end. A linked
+	// goal counts the fund toward its price, takes nothing from the left
+	// over, and the forecast doesn't add it on top of the line.
+	FundingLineID int64     `json:"funding_line_id"`
+	Fund          *GoalFund `json:"fund,omitempty"`
+}
+
+// GoalFund is a linked goal's side of its budget line: the line, the part
+// of the line's fund counted toward this goal, and what the line adds a
+// month.
+type GoalFund struct {
+	LineID       int64       `json:"line_id"`
+	Line         string      `json:"line"`
+	Held         money.Cents `json:"held"`
+	Contribution money.Cents `json:"contribution"`
 }
 
 // Held is part of a goal's money set aside in one account.
@@ -86,7 +102,7 @@ type Move struct {
 
 // List returns every goal: active ones by priority, then bought/dropped.
 func List(d *sql.DB) ([]Goal, error) {
-	rows, err := d.Query(`SELECT g.id,g.name,g.target,g.priority,g.target_date,g.note,g.url,g.tag,g.status,g.done_on,
+	rows, err := d.Query(`SELECT g.id,g.name,g.target,g.priority,g.target_date,g.note,g.url,g.tag,g.status,g.done_on,g.funding_line_id,
 		COALESCE((SELECT SUM(amount) FROM goal_moves m WHERE m.goal_id=g.id),0)
 		FROM goals g ORDER BY g.status='active' DESC, g.priority, g.id`)
 	if err != nil {
@@ -96,7 +112,7 @@ func List(d *sql.DB) ([]Goal, error) {
 	out := []Goal{}
 	for rows.Next() {
 		var g Goal
-		if err := rows.Scan(&g.ID, &g.Name, &g.Target, &g.Priority, &g.TargetDate, &g.Note, &g.URL, &g.Tag, &g.Status, &g.DoneOn, &g.Saved); err != nil {
+		if err := rows.Scan(&g.ID, &g.Name, &g.Target, &g.Priority, &g.TargetDate, &g.Note, &g.URL, &g.Tag, &g.Status, &g.DoneOn, &g.FundingLineID, &g.Saved); err != nil {
 			return nil, err
 		}
 		g.Remaining = max(0, g.Target-g.Saved)
@@ -177,6 +193,19 @@ func Save(d *sql.DB, g *Goal) error {
 	if g.Status == "" {
 		g.Status = "active"
 	}
+	// The line is checked when the link is made or changed; an unchanged
+	// link never blocks saving the goal (marking it bought, renaming it).
+	var stored int64
+	if g.ID != 0 {
+		d.QueryRow(`SELECT funding_line_id FROM goals WHERE id=?`, g.ID).Scan(&stored)
+	}
+	if g.FundingLineID != 0 && g.FundingLineID != stored {
+		var kind string
+		var archived bool
+		if err := d.QueryRow(`SELECT kind, archived FROM budgets WHERE id=?`, g.FundingLineID).Scan(&kind, &archived); err != nil || archived || kind != "spending" {
+			return errors.New("fund the goal from a spending line in the plan")
+		}
+	}
 	switch g.Status {
 	case "active":
 		g.DoneOn = ""
@@ -190,16 +219,16 @@ func Save(d *sql.DB, g *Goal) error {
 	now := db.Now()
 	if g.ID == 0 {
 		d.QueryRow(`SELECT COALESCE(MAX(priority),0)+1 FROM goals`).Scan(&g.Priority)
-		res, err := d.Exec(`INSERT INTO goals(name,target,priority,target_date,note,url,tag,status,done_on,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-			g.Name, g.Target, g.Priority, g.TargetDate, g.Note, g.URL, g.Tag, g.Status, g.DoneOn, now, now)
+		res, err := d.Exec(`INSERT INTO goals(name,target,priority,target_date,note,url,tag,status,done_on,funding_line_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+			g.Name, g.Target, g.Priority, g.TargetDate, g.Note, g.URL, g.Tag, g.Status, g.DoneOn, g.FundingLineID, now, now)
 		if err != nil {
 			return err
 		}
 		g.ID, _ = res.LastInsertId()
 		return nil
 	}
-	res, err := d.Exec(`UPDATE goals SET name=?,target=?,target_date=?,note=?,url=?,tag=?,status=?,done_on=?,updated_at=? WHERE id=?`,
-		g.Name, g.Target, g.TargetDate, g.Note, g.URL, g.Tag, g.Status, g.DoneOn, now, g.ID)
+	res, err := d.Exec(`UPDATE goals SET name=?,target=?,target_date=?,note=?,url=?,tag=?,status=?,done_on=?,funding_line_id=?,updated_at=? WHERE id=?`,
+		g.Name, g.Target, g.TargetDate, g.Note, g.URL, g.Tag, g.Status, g.DoneOn, g.FundingLineID, now, g.ID)
 	if err != nil {
 		return err
 	}
@@ -415,6 +444,10 @@ func Build(d *sql.DB, ym string, now time.Time) (*Plan, error) {
 		x.Available = max(0, x.LeftOver-x.Funded)
 		return x
 	}
+	lines, err := linkFunds(d, gs, now)
+	if err != nil {
+		return nil, err
+	}
 	p := &Plan{Goals: gs, Funding: month(ym), Proposal: []Allocation{}, History: []Month{}}
 	if p.Pots, err = Pots(d, now); err != nil {
 		return nil, err
@@ -431,7 +464,7 @@ func Build(d *sql.DB, ym string, now time.Time) (*Plan, error) {
 	// still needs.
 	left := p.Funding.Available
 	for _, g := range gs {
-		if g.Status != "active" || left <= 0 {
+		if g.Status != "active" || left <= 0 || g.Fund != nil {
 			continue
 		}
 		if a := min(left, g.Remaining); a > 0 {
@@ -442,9 +475,14 @@ func Build(d *sql.DB, ym string, now time.Time) (*Plan, error) {
 	// ETAs at the average left over, in priority order; and what a target
 	// date needs per month.
 	var ahead money.Cents
+	used := map[int64]money.Cents{} // a line's future contributions taken by goals ahead of this one
 	for i := range p.Goals {
 		g := &p.Goals[i]
 		if g.Status != "active" {
+			continue
+		}
+		if g.Fund != nil {
+			lineOutlook(g, lines[g.Fund.LineID], now, used)
 			continue
 		}
 		p.TotalSaved += g.Saved
@@ -483,6 +521,132 @@ func Build(d *sql.DB, ym string, now time.Time) (*Plan, error) {
 		}
 	}
 	return p, nil
+}
+
+// linkFunds works out the goals paid from a budget line's fund: the fund
+// held now goes to the line's goals in priority order (then by date), and
+// what a goal still needs is its price less what was spent under its tag,
+// what was set aside for it and its part of the fund — €3,352 − €380 spent
+// − €1,050 in Travel = €1,922. A goal whose line is gone or archived is funded from the left
+// over as before. Returns the lines by id, for the outlook.
+func linkFunds(d *sql.DB, gs []Goal, now time.Time) (map[int64]plan.Line, error) {
+	linkedAny := false
+	for _, g := range gs {
+		linkedAny = linkedAny || (g.FundingLineID != 0 && g.Status == "active")
+	}
+	if !linkedAny {
+		return nil, nil
+	}
+	budgets, err := plan.List(d, false)
+	if err != nil {
+		return nil, err
+	}
+	txs, err := ledger.All(d, ledger.Filter{})
+	if err != nil {
+		return nil, err
+	}
+	r := plan.Compute(budgets, txs, now.Format("2006-01"), now, plan.LoadSettings(d))
+	lines := map[int64]plan.Line{}
+	for _, l := range r.Lines {
+		lines[l.ID] = l
+	}
+	var linked []*Goal
+	for i := range gs {
+		g := &gs[i]
+		if _, ok := lines[g.FundingLineID]; ok && g.Status == "active" && lines[g.FundingLineID].Kind == "spending" {
+			linked = append(linked, g)
+		}
+	}
+	sort.SliceStable(linked, func(i, j int) bool {
+		a, b := linked[i], linked[j]
+		if a.Priority != b.Priority {
+			return a.Priority < b.Priority
+		}
+		return a.TargetDate < b.TargetDate
+	})
+	avail := map[int64]money.Cents{}
+	for id, l := range lines {
+		if l.FundState != nil {
+			avail[id] = max(0, l.FundState.Available)
+		}
+	}
+	for _, g := range linked {
+		l := lines[g.FundingLineID]
+		// Money already set aside for it (a month's left over put in before
+		// the link) still counts.
+		need := max(0, g.Target-g.Spent-g.Saved)
+		held := min(avail[l.ID], need)
+		avail[l.ID] -= held
+		g.Remaining = need - held
+		g.Fund = &GoalFund{LineID: l.ID, Line: l.Name, Held: held, Contribution: l.MonthlyShare}
+	}
+	return lines, nil
+}
+
+// lineOutlook judges a linked goal against what its line adds a month up to
+// the goal's date (the line's own steps, so a lower amount from April
+// counts as lower), not against the month's left over.
+//
+// Goals on one line share it: in priority order, each takes what it needs
+// of the line's additions and the next is judged on what is left, so two
+// trips can't both be "on track" against the same €650 a month.
+func lineOutlook(g *Goal, l plan.Line, now time.Time, used map[int64]money.Cents) {
+	cur := now.Format("2006-01")
+	if g.Target == 0 {
+		return
+	}
+	if g.Remaining == 0 {
+		g.ETA = cur
+		g.Outlook = &Outlook{Tone: "good", Text: fmt.Sprintf("Covered by the %s fund", l.Name)}
+		return
+	}
+	if g.Fund.Contribution > 0 {
+		months := int((g.Remaining + g.Fund.Contribution - 1) / g.Fund.Contribution)
+		g.ETA = time.Date(now.Year(), now.Month()+time.Month(months), 1, 0, 0, 0, 0, time.Local).Format("2006-01")
+	}
+	t, err := time.Parse("2006-01-02", g.TargetDate)
+	if err != nil {
+		return
+	}
+	n := (t.Year()-now.Year())*12 + int(t.Month()-now.Month())
+	if n < 1 {
+		n = 1
+	}
+	var adds money.Cents
+	for i := 1; i <= n; i++ {
+		m := time.Date(now.Year(), now.Month()+time.Month(i), 1, 0, 0, 0, 0, time.UTC).Format("2006-01")
+		adds += l.Budget.MonthlyShare(l.Budget.AmountFor(m))
+	}
+	adds = max(0, adds-used[l.ID])
+	used[l.ID] += min(adds, g.Remaining)
+	g.PerMonth = (g.Remaining + money.Cents(n) - 1) / money.Cents(n)
+	when := t.Format("January 2006")
+	if adds >= g.Remaining {
+		g.Outlook = &Outlook{Tone: "good", Text: fmt.Sprintf("On track for %s: %s adds %s by then", when, l.Name, eurS(adds))}
+		return
+	}
+	short := g.Remaining - adds
+	g.Outlook = &Outlook{Tone: "warn", Gap: (short + money.Cents(n) - 1) / money.Cents(n),
+		Text: fmt.Sprintf("%s short by %s: %s adds %s by then", eurS(short), when, l.Name, eurS(adds))}
+}
+
+// Linked returns the goals paid from a budget line's fund, with what they
+// hold of it — the forecast takes that money out in the goal's month.
+func Linked(d *sql.DB, now time.Time) ([]Goal, error) {
+	gs, err := List(d)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := linkFunds(d, gs, now); err != nil {
+		return nil, err
+	}
+	out := []Goal{}
+	for _, g := range gs {
+		if g.Fund != nil {
+			out = append(out, g)
+		}
+	}
+	return out, nil
 }
 
 // Fund records a month's allocations as funding moves, within what that

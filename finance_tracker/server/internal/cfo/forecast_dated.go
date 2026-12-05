@@ -1,0 +1,131 @@
+package cfo
+
+import (
+	"database/sql"
+	"fmt"
+	"time"
+
+	"ft/internal/goals"
+	"ft/internal/insights"
+	"ft/internal/ledger"
+	"ft/internal/merchant"
+	"ft/internal/money"
+	"ft/internal/plan"
+)
+
+// datedOpts is how the two forecasts differ on dated items.
+type datedOpts struct {
+	// taxMonth: the month income tax is paid in. The declaration is due
+	// 1 May; the plan forecast takes it out in April so the money is there
+	// before the deadline, the history forecast keeps May.
+	taxMonth int
+	// linked: the active spending lines whose goals are left out — the line
+	// already spends for them (the Italy trip from Travel), so adding the
+	// goal too counted €2,972 twice in March. A goal whose line is not
+	// among them is added as before.
+	linked map[int64]bool
+}
+
+// datedItems are what has a date in the horizon: yearly and quarterly bills
+// on their next dates (monthly ones are in the month's spending already),
+// once-a-year costs, the income tax estimate and goals in their month.
+// covered says a bill is already in the month's figures and is left out.
+// Returns the items by month, how much of them is one-off sized a year (so
+// the history forecast's one-off allowance doesn't count them twice), and
+// the goals with no date in the horizon.
+func datedItems(d *sql.DB, txs []ledger.Tx, now time.Time, horizonEnd string, covered func(*ledger.Tx) bool, o datedOpts, sc *Scenario) (map[string][]ForecastItem, money.Cents, []ForecastItem) {
+	thisM := now.Format("2006-01")
+	dated := map[string][]ForecastItem{}
+	var datedOneOffs money.Cents // dated bills big enough to be one-offs: don't count them twice
+	if rec, _, err := insights.RecurringCosts(d, txs, now); err == nil {
+		for _, r := range rec {
+			if (r.Kind != "" && r.Kind != "bill") || (r.Cadence != "yearly" && r.Cadence != "quarterly") || r.Next == "" {
+				continue
+			}
+			if covered(&ledger.Tx{Kind: "expense", Category: r.Category, Merchant: r.Merchant}) {
+				continue
+			}
+			step := 12
+			if r.Cadence == "quarterly" {
+				step = 3
+			}
+			next, err := time.Parse("2006-01-02", r.Next)
+			if err != nil {
+				continue
+			}
+			for ; next.Format("2006-01-02") <= horizonEnd; next = next.AddDate(0, step, 0) {
+				m := next.Format("2006-01")
+				dated[m] = append(dated[m], ForecastItem{Label: r.Merchant, Kind: "bill", Amount: r.Amount})
+			}
+			if r.Amount >= plan.OneOff {
+				datedOneOffs += r.Amount * money.Cents(12/step)
+			}
+		}
+	}
+	// Once-a-year costs (the car service every October) in their month,
+	// unless a recurring bill already put them there.
+	billed := map[string]bool{}
+	for _, items := range dated {
+		for _, it := range items {
+			billed[merchant.Fold(it.Label)] = true
+		}
+	}
+	for _, y := range insights.DetectYearly(txs, now, covered) {
+		if billed[merchant.Fold(y.Merchant)] {
+			continue
+		}
+		next, err := time.Parse("2006-01", y.Next)
+		if err != nil {
+			continue
+		}
+		for ; next.Format("2006-01-02") <= horizonEnd; next = next.AddDate(1, 0, 0) {
+			m := next.Format("2006-01")
+			dated[m] = append(dated[m], ForecastItem{Label: y.Merchant, Kind: "yearly", Amount: y.Typical})
+		}
+		datedOneOffs += y.Typical
+	}
+	// Income tax settled with the declaration (the 25% bracket, interest and
+	// gains above their exemptions, less a 3rd-pillar refund).
+	for _, y := range []int{now.Year() - 1, now.Year()} {
+		tx, err := Tax(d, y, now)
+		if err != nil || tx.Due-tx.Refund == 0 {
+			continue
+		}
+		// A refund (the 3rd-pillar relief beating the tax due) comes after
+		// the declaration, never before: May at the earliest.
+		mon := o.taxMonth
+		if tx.Due-tx.Refund < 0 {
+			mon = max(mon, 5)
+		}
+		m := fmt.Sprintf("%d-%02d", y+1, mon)
+		if m < thisM || m+"-01" > horizonEnd {
+			continue
+		}
+		dated[m] = append(dated[m], ForecastItem{Label: fmt.Sprintf("Income tax %d (estimate)", y), Kind: "tax", Amount: tx.Due - tx.Refund})
+	}
+	skip := map[int64]bool{}
+	if sc != nil {
+		for _, id := range sc.SkipGoals {
+			skip[id] = true
+		}
+	}
+	var unscheduled []ForecastItem
+	if gs, err := goals.List(d); err == nil {
+		for _, g := range gs {
+			left := g.Target - g.Spent
+			if g.Status != "active" || left <= 0 || skip[g.ID] || o.linked[g.FundingLineID] {
+				continue
+			}
+			if g.TargetDate == "" || g.TargetDate > horizonEnd {
+				unscheduled = append(unscheduled, ForecastItem{ID: g.ID, Label: g.Name, Kind: "goal", Month: monthOf(g.TargetDate), Amount: left})
+				continue
+			}
+			m := g.TargetDate[:7]
+			if m < thisM {
+				m = thisM
+			}
+			dated[m] = append(dated[m], ForecastItem{ID: g.ID, Label: g.Name, Kind: "goal", Amount: left})
+		}
+	}
+	return dated, datedOneOffs, unscheduled
+}

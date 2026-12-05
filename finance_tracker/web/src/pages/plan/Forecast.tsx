@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -9,14 +9,21 @@ import { AskCFO, Card, ErrorBox, Loading, NumberInput, Segmented, useToast } fro
 import { axisProps, gridProps, Legend, TooltipBox } from '../../components/charts'
 import { Icon } from '../../components/Icon'
 
-type Item = { id?: number; label: string; kind: 'bill' | 'yearly' | 'tax' | 'goal' | 'purchase'; month?: string; amount: number }
-type Month = { month: string; income: number; fixed: number; saving: number; everyday: number; one_offs: number; dated?: Item[] | null; net: number; end: number }
+type Item = { id?: number; label: string; kind: 'bill' | 'yearly' | 'tax' | 'goal' | 'fund' | 'purchase'; month?: string; amount: number }
+type PlanAmount = { name: string; kind: 'fixed' | 'saving' | 'spending' | 'other'; amount: number; source: string }
+type Month = { month: string; income: number; fixed: number; saving: number; everyday: number; one_offs: number; spending?: number; other?: number; lines?: PlanAmount[] | null; dated?: Item[] | null; net: number; end: number }
+type LineCompare = { name: string; plan: number; history: number; diff: number }
 type Forecast = {
+  mode: 'plan' | 'history'; compare?: LineCompare[] | null
   start: string; cash: number; floor: number; months: Month[]; lowest: number; lowest_on: string; below_floor?: string; negative?: string; invested: number; unscheduled?: Item[] | null
-  assumed: { income: number; gross?: number; fixed: number; saving: number; everyday: number; one_offs: number }
+  assumed: { income: number; gross?: number; fixed: number; saving: number; everyday: number; one_offs: number; spending?: number; other?: number }
 }
 type Comparison = { baseline: Forecast; scenario?: Forecast; summary?: string[] }
 type Scenario = { gross?: number; saving?: number; everyday_pct?: number; from?: string; purchases?: Item[]; skip_goals?: number[] }
+
+const MODES = [{ value: 'plan', label: 'From the plan' }, { value: 'history', label: 'From the past year' }]
+/** Everything going out of a month. */
+const outOf = (m: Month) => m.fixed + m.saving + m.everyday + m.one_offs + (m.spending ?? 0) + (m.other ?? 0) + (m.dated ?? []).reduce((a, x) => a + x.amount, 0)
 
 const PCT = [{ value: '-20', label: '−20%' }, { value: '-10', label: '−10%' }, { value: '0', label: 'as usual' }, { value: '10', label: '+10%' }]
 
@@ -26,11 +33,13 @@ const PCT = [{ value: '-20', label: '−20%' }, { value: '-10', label: '−10%' 
  *  server, so the app and Ask CFO agree. */
 export function ForecastView() {
   const [sc, setSc] = useState<Scenario>({})
+  const [mode, setMode] = useState<'plan' | 'history'>('plan')
+  const [open, setOpen] = useState<string | null>(null)
   const [buy, setBuy] = useState<{ label: string; month: string; amount?: number }>({ label: '', month: addMonths(thisMonth(), 2) })
   const active = !!(sc.gross || sc.saving !== undefined || sc.everyday_pct || sc.purchases?.length || sc.skip_goals?.length)
   const { data, isLoading, error } = useQuery({
-    queryKey: ['forecast', active ? sc : null],
-    queryFn: () => (active ? api.post<Comparison>('/forecast', sc) : api.get<Comparison>('/forecast')),
+    queryKey: ['forecast', mode, active ? sc : null],
+    queryFn: () => (active ? api.post<Comparison>(`/forecast?mode=${mode}`, sc) : api.get<Comparison>('/forecast', { mode })),
     placeholderData: (prev) => prev,
   })
   const qc = useQueryClient()
@@ -68,7 +77,10 @@ export function ForecastView() {
     <div className="space-y-4">
       {/* The next 60 days, day by day, are on Plan → Cash. */}
       <section className="hero p-4">
-        <div className="text-xs text-ink2">{s ? 'With your what-if' : 'At the current plan'} · cash in checking, savings and cash</div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs text-ink2">{s ? 'With your what-if' : b.mode === 'plan' ? 'From your budget lines' : 'From the past year\'s averages'} · cash in checking, savings and cash</div>
+          <Segmented size="sm" value={mode} onChange={(v) => setMode(v as 'plan' | 'history')} options={MODES} />
+        </div>
         <div className={clsx('mt-1 flex items-start gap-2 text-sm font-medium', verdict.tone)}><Icon name={verdict.icon} size={18} className="mt-0.5 shrink-0" /><span>{verdict.text}</span></div>
         {data.summary?.length ? <ul className="mt-2 space-y-0.5 text-xs text-ink2">{data.summary.map((x) => <li key={x}>· {x}</li>)}</ul> : null}
         <div className="mt-3 h-56 sm:h-64">
@@ -109,7 +121,7 @@ export function ForecastView() {
               <NumberInput className="input tnum mt-1 w-32" value={sc.saving} onChange={(v) => set({ saving: v })} placeholder={String(Math.round(b.assumed.saving))} aria-label="Saving per month" />
             </label>
             <div>
-              <span className="text-xs text-muted">Everyday spending (usually {eur(b.assumed.everyday)}/month)</span>
+              <span className="text-xs text-muted">{b.mode === 'plan' ? `Spending (planned ${eur((b.assumed.spending ?? 0) + (b.assumed.other ?? 0))}/month)` : `Everyday spending (usually ${eur(b.assumed.everyday)}/month)`}</span>
               <div className="mt-1"><Segmented size="sm" value={String(sc.everyday_pct ?? 0)} onChange={(v) => set({ everyday_pct: Number(v) || undefined })} options={PCT} /></div>
             </div>
             <div>
@@ -144,13 +156,19 @@ export function ForecastView() {
           </div>
         </Card>
 
-        <Card icon="list" color="var(--s1)" title="Assumed every month">
+        <Card icon="list" color="var(--s1)" title={b.mode === 'plan' ? `Planned for ${monthLabel(b.months[1]?.month ?? b.start)}` : 'Assumed every month'}>
           <div className="space-y-1.5 text-sm">
-            {[['Income', b.assumed.gross ? `net of ${eur(b.assumed.gross)} gross` : 'the plan\'s income base', b.assumed.income, ''],
-              ['Fixed commitments', 'alimony, loan', -b.assumed.fixed, ''],
-              ['Saving & investing', 'leaves cash for investments', -b.assumed.saving, ''],
-              ['Everyday spending', 'a usual month, payments under €250', -b.assumed.everyday, ''],
-              ['One-offs', 'average of the past year, beyond dated ones', -b.assumed.one_offs, '']].map(([l, sub, v]) => (
+            {(b.mode === 'plan'
+              ? [['Income', b.assumed.gross ? `net of ${eur(b.assumed.gross)} gross` : 'the plan\'s income base', b.assumed.income],
+                ['Fixed commitments', 'alimony, loan — with their steps', -b.assumed.fixed],
+                ['Saving & investing', 'the saving lines', -b.assumed.saving],
+                ['Spending lines', 'at what each usually uses of its limit', -(b.assumed.spending ?? 0)],
+                ...(b.assumed.other ? [['Not in a line', 'the usual month of the rest', -b.assumed.other]] : [])]
+              : [['Income', b.assumed.gross ? `net of ${eur(b.assumed.gross)} gross` : 'the plan\'s income base', b.assumed.income],
+                ['Fixed commitments', 'alimony, loan', -b.assumed.fixed],
+                ['Saving & investing', 'leaves cash for investments', -b.assumed.saving],
+                ['Everyday spending', 'a usual month, payments under €250', -b.assumed.everyday],
+                ['One-offs', 'average of the past year, beyond dated ones', -b.assumed.one_offs]]).map(([l, sub, v]) => (
               <div key={l as string} className="flex items-baseline gap-2">
                 <span className="min-w-0 flex-1">{l}<span className="block text-xs text-muted sm:inline sm:pl-1.5">{sub}</span></span>
                 <span className={clsx('tnum', (v as number) < 0 ? '' : 'text-good')}>{(v as number) < 0 ? '−' : '+'}{eur(Math.abs(v as number))}</span>
@@ -158,8 +176,9 @@ export function ForecastView() {
             ))}
             <div className="flex items-baseline gap-2 border-t border-line pt-1.5 font-semibold">
               <span className="flex-1">A usual month</span>
-              {(() => { const n = b.assumed.income - b.assumed.fixed - b.assumed.saving - b.assumed.everyday - b.assumed.one_offs; return <span className={clsx('tnum', n < 0 ? 'text-bad' : 'text-good')}>{n < 0 ? '−' : '+'}{eur(Math.abs(n))}</span> })()}
+              {(() => { const n = b.assumed.income - b.assumed.fixed - b.assumed.saving - b.assumed.everyday - b.assumed.one_offs - (b.assumed.spending ?? 0) - (b.assumed.other ?? 0); return <span className={clsx('tnum', n < 0 ? 'text-bad' : 'text-good')}>{n < 0 ? '−' : '+'}{eur(Math.abs(n))}</span> })()}
             </div>
+            {b.mode === 'plan' && <p className="pt-1 text-xs text-muted">Months ahead follow each line's steps, so they differ — tap a month below to see where its numbers come from.</p>}
             <p className="pt-1 text-xs text-muted">Not included: bonuses, side income and investing beyond the plan — add them as a what-if. Tested on the past year, the month-to-month trend held; single big moves (a bonus, a €10k top-up) are what it can't know.</p>
             {(b.unscheduled ?? []).length > 0 && <p className="text-xs text-muted">Goals with no date this year: {b.unscheduled!.map((g) => `${g.label} (${eur(g.amount)})`).join(', ')}.</p>}
           </div>
@@ -175,24 +194,66 @@ export function ForecastView() {
             </tr></thead>
             <tbody className="divide-y divide-line">
               {b.months.map((m, i) => {
-                const out = m.fixed + m.saving + m.everyday + m.one_offs + (m.dated ?? []).reduce((a, x) => a + x.amount, 0)
+                const out = outOf(m)
                 const alt = s?.months[i]
                 const tone = (v: number, f: number) => (v < 0 ? 'text-bad' : v < f ? 'text-warn' : '')
+                const lines = (m.lines ?? []).filter((x) => x.amount !== 0)
+                const shown = open === m.month && lines.length > 0
                 return (
-                  <tr key={m.month}>
-                    <td className="whitespace-nowrap py-1.5 font-medium">{monthLabel(m.month)}{(m.dated ?? []).length > 0 && <span className="text-warn sm:hidden" title={(m.dated ?? []).map((x) => `${x.label} ${eur(x.amount)}`).join(', ')}> •</span>}</td>
+                  <Fragment key={m.month}>
+                  <tr className={clsx(lines.length > 0 && 'cursor-pointer hover:bg-sunken')} onClick={() => lines.length > 0 && setOpen(shown ? null : m.month)}>
+                    <td className="whitespace-nowrap py-1.5 font-medium">{lines.length > 0
+                      ? <button className="inline-flex items-center gap-1 text-left" aria-expanded={shown} aria-label={`${monthLabel(m.month, true)}: where the numbers come from`} onClick={(e) => { e.stopPropagation(); setOpen(shown ? null : m.month) }}>
+                          <Icon name="chevronD" size={12} className={clsx('text-muted', !shown && '-rotate-90')} />{monthLabel(m.month)}</button>
+                      : monthLabel(m.month)}{(m.dated ?? []).length > 0 && <span className="text-warn sm:hidden" title={(m.dated ?? []).map((x) => `${x.label} ${eur(x.amount)}`).join(', ')}> •</span>}</td>
                     <td className="py-1.5 text-right text-good">{eur(m.income)}</td>
                     <td className="py-1.5 text-right">{eur(out)}</td>
                     <td className="hidden max-w-[10rem] truncate py-1.5 text-muted sm:table-cell">{(m.dated ?? []).map((x) => `${x.label} ${eurk(x.amount)}`).join(', ')}</td>
                     <td className={clsx('py-1.5 text-right font-medium', tone(m.end, b.floor))}>{eur(m.end)}</td>
                     {s && <td className={clsx('py-1.5 text-right font-semibold', tone(alt!.end, b.floor))}>{eur(alt!.end)}</td>}
                   </tr>
+                  {shown && (
+                    <tr className="bg-sunken/50"><td colSpan={s ? 6 : 5} className="py-2">
+                      <ul className="space-y-0.5 text-xs">
+                        {lines.map((x, k) => (
+                          <li key={`${k}-${x.kind}-${x.name}`} className="flex items-baseline gap-2">
+                            <span className="min-w-0 flex-1 truncate">{x.name} <span className="text-muted">· {x.source}</span></span>
+                            <span className="tnum">−{eur(x.amount)}</span>
+                          </li>
+                        ))}
+                        {(m.dated ?? []).map((x, k) => (
+                          <li key={`d${k}-${x.kind}-${x.label}`} className="flex items-baseline gap-2">
+                            <span className="min-w-0 flex-1 truncate">{x.label} <span className="text-muted">· dated</span></span>
+                            <span className="tnum">−{eur(x.amount)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </td></tr>
+                  )}
+                  </Fragment>
                 )
               })}
             </tbody>
           </table>
         </div>
       </Card>
+
+      {b.mode === 'plan' && (b.compare ?? []).length > 0 && (
+        <Card icon="chart" color="var(--s2)" title="Plan against the past year">
+          <p className="-mt-1 mb-2 text-xs text-muted">A month on average: what the plan expects beside what the last 12 months really took. A plan well under the past is where it may not hold.</p>
+          <div className="space-y-1 text-sm">
+            {b.compare!.map((c, k) => (
+              <div key={`${k}-${c.name}`} className="flex items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                <span className="tnum w-14 shrink-0 whitespace-nowrap text-right">{eur(Math.round(c.plan))}</span>
+                <span className="tnum w-14 shrink-0 whitespace-nowrap text-right text-muted">{eur(Math.round(c.history))}</span>
+                <span className={clsx('tnum w-14 shrink-0 whitespace-nowrap text-right', c.diff < -10 ? 'text-warn' : 'text-muted')}>{c.diff >= 0 ? '+' : '−'}{eur(Math.round(Math.abs(c.diff)))}</span>
+              </div>
+            ))}
+            <div className="flex gap-2 border-t border-line pt-1 text-[11px] text-muted"><span className="flex-1" /><span className="w-14 text-right">plan</span><span className="w-14 text-right">past</span><span className="w-14 text-right">gap</span></div>
+          </div>
+        </Card>
+      )}
     </div>
   )
 }

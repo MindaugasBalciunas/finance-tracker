@@ -6,7 +6,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { api } from '../../lib/api'
 import type { GoalMove } from '../../lib/types'
-import { useAccounts, useOverview, useRefresh, useTags } from '../../lib/hooks'
+import { useAccounts, useBudgets, useOverview, useRefresh, useTags } from '../../lib/hooks'
 import { addMonths, eur, monthLabel, shortDate, thisMonth } from '../../lib/format'
 import { AskCFO, Card, Empty, ErrorBox, Field, hue, Loading, Meter, NumberInput, Sheet, Toggle, useToast } from '../../components/ui'
 import { Icon } from '../../components/Icon'
@@ -15,7 +15,9 @@ import { SuggestInput } from '../../components/pickers'
 
 type Goal = { id: number; name: string; target: number; priority: number; target_date: string; note: string; url: string; tag: string; spent?: number; status: 'active' | 'bought' | 'dropped'; done_on: string
   saved: number; remaining: number; eta?: string; per_month?: number; outlook?: { tone: 'good' | 'warn' | 'bad'; text: string; gap?: number }
-  held?: { account_id: string; name: string; amount: number }[] | null }
+  held?: { account_id: string; name: string; amount: number }[] | null
+  /** The budget line whose fund pays for it (0 = the month's left over). */
+  funding_line_id: number; fund?: { line_id: number; line: string; held: number; contribution: number } }
 /** A savings account and what the wish list has set aside in it. */
 type Pot = { account_id: string; name: string; balance: number; set_aside: number; free: number }
 type MonthFlow = { month: string; income: number; invested: number; spending: number; left_over: number; funded: number; available: number; complete: boolean }
@@ -228,6 +230,9 @@ function Pots({ pots }: { pots: Pot[] }) {
 function GoalCard({ g, rank, first, last, onUp, onDown, onOpen }: { g: Goal; rank: number; first: boolean; last: boolean; onUp: () => void; onDown: () => void; onOpen: () => void }) {
   const priced = g.target > 0
   const full = priced && g.remaining <= 0
+  // A goal paid from a budget line's fund: what is covered is the price
+  // less what it still needs (spent under its tag + its part of the fund).
+  const have = g.fund ? g.target - g.remaining : g.saved
   return (
     <section className="card flex items-stretch gap-2 p-3 pl-2">
       <div className="flex flex-col items-center justify-between">
@@ -243,9 +248,9 @@ function GoalCard({ g, rank, first, last, onUp, onDown, onOpen }: { g: Goal; ran
         {!priced ? (
           <div className="mt-1.5 text-xs text-accent">Tap to set a price{g.saved > 0 && <span className="text-muted tnum"> · {eur(g.saved)} saved</span>}</div>
         ) : (<>
-        <Meter value={g.saved} max={g.target} goal className="mt-2 h-2" />
+        <Meter value={have} max={g.target} goal className="mt-2 h-2" />
         <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
-          <span className="tnum text-ink2">{eur(g.saved)} saved{!full && <span className="text-muted"> · {eur(g.remaining)} to go</span>}</span>
+          <span className="tnum text-ink2">{eur(have)} {g.fund ? 'covered' : 'saved'}{!full && <span className="text-muted"> · {eur(g.remaining)} to go</span>}</span>
           <span className={clsx('tnum', full ? 'text-good' : 'text-muted')}>
             {full ? 'ready to buy' : g.eta ? `funded ≈ ${monthLabel(g.eta)}` : 'needs a month with money left'}
           </span>
@@ -254,7 +259,10 @@ function GoalCard({ g, rank, first, last, onUp, onDown, onOpen }: { g: Goal; ran
         {!!g.held?.length && (
           <div className="mt-0.5 text-[11px] text-muted"><Icon name="piggy" size={11} className="mr-0.5 inline" />{g.held.map((h) => `${eur(h.amount)} in ${h.name}`).join(' · ')}</div>
         )}
-        {g.tag && (g.spent ?? 0) !== 0 && (
+        {g.fund && (
+          <div className="mt-0.5 text-[11px] text-muted"><Icon name="piggy" size={11} className="mr-0.5 inline" />{eur(g.fund.held)} in the {g.fund.line} fund · it adds {eur(g.fund.contribution)} a month</div>
+        )}
+        {g.tag && !g.fund && (g.spent ?? 0) !== 0 && (
           <div className="mt-0.5 text-[11px] text-muted">spent so far <b className="tnum text-ink2">{eur(g.spent ?? 0)}</b> · {g.saved >= (g.spent ?? 0) ? `${eur(g.saved - (g.spent ?? 0))} of the savings left` : `${eur((g.spent ?? 0) - g.saved)} more than saved`}</div>
         )}
         {priced && !full && g.outlook ? (
@@ -335,7 +343,9 @@ function GoalSheet({ g, pots, onClose }: { g: Partial<Goal>; pots: Pot[]; onClos
   // Trip tags already in use, so a planned trip joins the one you're tagging.
   const { data: tagList } = useTags()
   const tripTags = (tagList ?? []).filter((x) => x.tag.startsWith('trip:')).map((x) => ({ value: x.tag, count: x.count }))
-  const body = { name: v.name, target: v.target ?? 0, target_date: v.target_date ?? '', note: v.note ?? '', url: v.url ?? '', tag: !v.tag ? '' : v.tag.trim() === 'trip:' ? `trip:${v.name ?? ''}` : v.tag, status: v.status ?? 'active' }
+  const { data: budgets } = useBudgets()
+  const fundLines = (budgets ?? []).filter((b) => b.kind === 'spending' && (!b.archived || b.id === v.funding_line_id))
+  const body = { name: v.name, target: v.target ?? 0, target_date: v.target_date ?? '', note: v.note ?? '', url: v.url ?? '', tag: !v.tag ? '' : v.tag.trim() === 'trip:' ? `trip:${v.name ?? ''}` : v.tag, status: v.status ?? 'active', funding_line_id: v.funding_line_id ?? 0 }
   return (
     <Sheet open onClose={onClose} title={g.id ? g.name : g.tag ? 'Plan a trip' : 'New goal'} footer={<>
       {g.id && <button className="btn-danger mr-auto" onClick={() => confirm(`Delete ${g.name} and its history?`) && del.mutate()}>Delete</button>}
@@ -359,6 +369,12 @@ function GoalSheet({ g, pots, onClose }: { g: Partial<Goal>; pots: Pot[]; onClos
             </div>
           )}
         </div>
+        <Field label="Paid from" hint={v.funding_line_id ? 'Its part of the line\'s fund counts toward the price, and the forecast doesn\'t add it on top of the line.' : 'Funded from what is left over at month end.'}>
+          <select className="input" value={v.funding_line_id ?? 0} onChange={(e) => setV({ ...v, funding_line_id: Number(e.target.value) })} aria-label="Paid from">
+            <option value={0}>Left over at month end</option>
+            {fundLines.map((b) => <option key={b.id} value={b.id}>{b.name} budget{b.fund ? ' (fund)' : ''}</option>)}
+          </select>
+        </Field>
         <Field label="Link" hint="optional — the shop or product page"><input className="input" value={v.url ?? ''} onChange={(e) => setV({ ...v, url: e.target.value })} placeholder="https://" /></Field>
         <Field label="Note"><input className="input" value={v.note ?? ''} onChange={(e) => setV({ ...v, note: e.target.value })} placeholder="optional" /></Field>
         {g.id && g.status === 'active' && (

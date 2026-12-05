@@ -7,6 +7,7 @@ import (
 	"ft/internal/decisions"
 	"ft/internal/goals"
 	"ft/internal/ledger"
+	"ft/internal/plan"
 	. "ft/internal/testutil"
 )
 
@@ -329,5 +330,35 @@ func TestDecisionFollowsItsWishListGoal(t *testing.T) {
 	}
 	if got, _ := decisions.Get(d, z.ID); got.Status != "thinking" || got.GoalID != 0 {
 		t.Errorf("deleted goal → thinking again, got %+v", got)
+	}
+}
+
+// A goal can be paid from a spending line only; deleting the line sends the
+// goal back to the month's left over instead of leaving a dangling link.
+func TestGoalLinksToASpendingLineAndLosesItWithTheLine(t *testing.T) {
+	d := DB(t)
+	travel := plan.Budget{Name: "Travel", Kind: "spending", Categories: []string{"travel"}, Fund: true, Amount: E(400)}
+	etf := plan.Budget{Name: "ETF", Kind: "saving", Categories: []string{"transfer.invest"}, Amount: E(1000)}
+	for _, b := range []*plan.Budget{&travel, &etf} {
+		if err := plan.Save(d, b, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g := goals.Goal{Name: "Italy", Target: E(3352), FundingLineID: etf.ID}
+	if err := goals.Save(d, &g); err == nil {
+		t.Fatal("a saving line can't pay for a goal")
+	}
+	g.FundingLineID = travel.ID
+	if err := goals.Save(d, &g); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := goals.Get(d, g.ID); got.FundingLineID != travel.ID {
+		t.Fatalf("link not kept: %+v", got)
+	}
+	if err := plan.Delete(d, travel.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := goals.Get(d, g.ID); got.FundingLineID != 0 {
+		t.Errorf("link outlived its line: %+v", got)
 	}
 }

@@ -6,10 +6,8 @@ import (
 	"sort"
 	"time"
 
-	"ft/internal/goals"
 	"ft/internal/insights"
 	"ft/internal/ledger"
-	"ft/internal/merchant"
 	"ft/internal/money"
 	"ft/internal/plan"
 	"ft/internal/wealth"
@@ -22,6 +20,7 @@ import (
 // target month. A Scenario reruns it with changes, so "what if" is the same
 // arithmetic as "what is".
 type Forecast struct {
+	Mode        string          `json:"mode"`                  // plan (from the budget lines) | history (from averages)
 	Start       string          `json:"start"`                 // first month projected (YYYY-MM)
 	Cash        money.Cents     `json:"cash"`                  // cash today
 	Floor       money.Cents     `json:"floor"`                 // emergency target: months of essentials
@@ -33,15 +32,18 @@ type Forecast struct {
 	Negative    string          `json:"negative,omitempty"`    // first month cash would run out
 	Invested    money.Cents     `json:"invested"`              // saving lines over the horizon (money moved to investments)
 	Unscheduled []ForecastItem  `json:"unscheduled,omitempty"` // goals with no date — not in the projection
+	Compare     []LineCompare   `json:"compare,omitempty"`     // plan mode: each spending line's plan beside its past
 }
 
 type Assumptions struct {
-	Income   money.Cents `json:"income"`          // per month, net
-	Gross    money.Cents `json:"gross,omitempty"` // when income comes from a gross salary
-	Fixed    money.Cents `json:"fixed"`           // obligations per month
-	Saving   money.Cents `json:"saving"`          // saving lines per month (leave cash)
-	Everyday money.Cents `json:"everyday"`        // usual everyday spending per month (payments under €250)
-	OneOffs  money.Cents `json:"one_offs"`        // allowance for unplanned one-offs per month (beyond the dated ones)
+	Income   money.Cents `json:"income"`             // per month, net
+	Gross    money.Cents `json:"gross,omitempty"`    // when income comes from a gross salary
+	Fixed    money.Cents `json:"fixed"`              // obligations per month
+	Saving   money.Cents `json:"saving"`             // saving lines per month (leave cash)
+	Everyday money.Cents `json:"everyday"`           // usual everyday spending per month (payments under €250)
+	OneOffs  money.Cents `json:"one_offs"`           // allowance for unplanned one-offs per month (beyond the dated ones)
+	Spending money.Cents `json:"spending,omitempty"` // plan mode: the spending lines, as they are expected to go
+	Other    money.Cents `json:"other,omitempty"`    // plan mode: spending no line covers (median month)
 }
 
 type ForecastMonth struct {
@@ -51,7 +53,10 @@ type ForecastMonth struct {
 	Saving   money.Cents    `json:"saving"`
 	Everyday money.Cents    `json:"everyday"`
 	OneOffs  money.Cents    `json:"one_offs"`
-	Dated    []ForecastItem `json:"dated,omitempty"` // yearly bills, goals, scenario purchases
+	Spending money.Cents    `json:"spending,omitempty"` // plan mode
+	Other    money.Cents    `json:"other,omitempty"`    // plan mode
+	Lines    []ForecastLine `json:"lines,omitempty"`    // plan mode: every amount and its source
+	Dated    []ForecastItem `json:"dated,omitempty"`    // yearly bills, goals, scenario purchases
 	Net      money.Cents    `json:"net"`
 	End      money.Cents    `json:"end"` // cash at month end
 }
@@ -59,7 +64,7 @@ type ForecastMonth struct {
 type ForecastItem struct {
 	ID     int64       `json:"id,omitempty"` // the goal, for leaving it out of a scenario
 	Label  string      `json:"label"`
-	Kind   string      `json:"kind"` // bill | yearly | tax | goal | purchase (a negative tax amount is a refund)
+	Kind   string      `json:"kind"` // bill | yearly | tax | goal | fund (a linked goal's fund money) | purchase (a negative tax amount is a refund)
 	Month  string      `json:"month,omitempty"`
 	Amount money.Cents `json:"amount"`
 }
@@ -106,7 +111,7 @@ func ForecastFrom(d *sql.DB, now time.Time, horizon int, sc *Scenario) (*Forecas
 		return false
 	}
 
-	f := &Forecast{Start: now.Format("2006-01"), Months: []ForecastMonth{}}
+	f := &Forecast{Mode: "history", Start: now.Format("2006-01"), Months: []ForecastMonth{}}
 	f.Cash = book.SnapshotAt(now.Format("2006-01-02"), false).ByGroup["cash"]
 	f.Floor = insights.ComputeFI(txs, cats, book, settings, now).Emergency.Target
 
@@ -135,93 +140,9 @@ func ForecastFrom(d *sql.DB, now time.Time, horizon int, sc *Scenario) (*Forecas
 		ev = append(ev, v)
 	}
 
-	// Dated items: yearly and quarterly bills on their next dates (monthly
-	// ones are in everyday spending already), and goals in their month.
 	horizonEnd := time.Date(now.Year(), now.Month()+time.Month(horizon)+1, 0, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
-	dated := map[string][]ForecastItem{}
-	var datedOneOffs money.Cents // dated bills big enough to be one-offs: don't count them twice
-	if rec, _, err := insights.RecurringCosts(d, txs, now); err == nil {
-		for _, r := range rec {
-			if (r.Kind != "" && r.Kind != "bill") || (r.Cadence != "yearly" && r.Cadence != "quarterly") || r.Next == "" {
-				continue
-			}
-			if isFixed(&ledger.Tx{Kind: "expense", Category: r.Category, Merchant: r.Merchant}) {
-				continue
-			}
-			step := 12
-			if r.Cadence == "quarterly" {
-				step = 3
-			}
-			next, err := time.Parse("2006-01-02", r.Next)
-			if err != nil {
-				continue
-			}
-			for ; next.Format("2006-01-02") <= horizonEnd; next = next.AddDate(0, step, 0) {
-				m := next.Format("2006-01")
-				dated[m] = append(dated[m], ForecastItem{Label: r.Merchant, Kind: "bill", Amount: r.Amount})
-			}
-			if r.Amount >= plan.OneOff {
-				datedOneOffs += r.Amount * money.Cents(12/step)
-			}
-		}
-	}
-	// Once-a-year costs (the car service every October) in their month,
-	// unless a recurring bill already put them there.
-	billed := map[string]bool{}
-	for _, items := range dated {
-		for _, it := range items {
-			billed[merchant.Fold(it.Label)] = true
-		}
-	}
-	for _, y := range insights.DetectYearly(txs, now, isFixed) {
-		if billed[merchant.Fold(y.Merchant)] {
-			continue
-		}
-		next, err := time.Parse("2006-01", y.Next)
-		if err != nil {
-			continue
-		}
-		for ; next.Format("2006-01-02") <= horizonEnd; next = next.AddDate(1, 0, 0) {
-			m := next.Format("2006-01")
-			dated[m] = append(dated[m], ForecastItem{Label: y.Merchant, Kind: "yearly", Amount: y.Typical})
-		}
-		datedOneOffs += y.Typical
-	}
-	// Income tax settled with the declaration in May (the 25% bracket,
-	// interest and gains above their exemptions, less a 3rd-pillar refund).
-	for _, y := range []int{now.Year() - 1, now.Year()} {
-		m := fmt.Sprintf("%d-05", y+1)
-		if m < thisM || m+"-01" > horizonEnd {
-			continue
-		}
-		if tx, err := Tax(d, y, now); err == nil && tx.Due-tx.Refund != 0 {
-			dated[m] = append(dated[m], ForecastItem{Label: fmt.Sprintf("Income tax %d (estimate)", y), Kind: "tax", Amount: tx.Due - tx.Refund})
-		}
-	}
-	skip := map[int64]bool{}
-	if sc != nil {
-		for _, id := range sc.SkipGoals {
-			skip[id] = true
-		}
-	}
-	if gs, err := goals.List(d); err == nil {
-		for _, g := range gs {
-			left := g.Target - g.Spent
-			if g.Status != "active" || left <= 0 || skip[g.ID] {
-				continue
-			}
-			if g.TargetDate == "" || g.TargetDate > horizonEnd {
-				f.Unscheduled = append(f.Unscheduled, ForecastItem{ID: g.ID, Label: g.Name, Kind: "goal", Month: monthOf(g.TargetDate), Amount: left})
-				continue
-			}
-			m := g.TargetDate[:7]
-			if m < thisM {
-				m = thisM
-			}
-			dated[m] = append(dated[m], ForecastItem{ID: g.ID, Label: g.Name, Kind: "goal", Amount: left})
-		}
-	}
-
+	dated, datedOneOffs, unscheduled := datedItems(d, txs, now, horizonEnd, isFixed, datedOpts{taxMonth: 5}, sc)
+	f.Unscheduled = unscheduled
 	a := Assumptions{Income: cur.IncomeBase, Fixed: cur.FixedPlanned, Saving: cur.SavingPlanned, Everyday: medianCents(ev),
 		OneOffs: max(0, (oneOffs-datedOneOffs)/12)}
 	if settings.IncomeMode == "gross" && settings.GrossFor(thisM) > 0 {
@@ -325,19 +246,48 @@ func ForecastFrom(d *sql.DB, now time.Time, horizon int, sc *Scenario) (*Forecas
 type Comparison struct {
 	Baseline *Forecast `json:"baseline"`
 	Scenario *Forecast `json:"scenario,omitempty"`
-	Summary  []string  `json:"summary,omitempty"` // what the scenario changes, in plain words
+	// History: in mode "both", the forecast from averages beside the plan's.
+	History *Forecast `json:"history,omitempty"`
+	Summary []string  `json:"summary,omitempty"` // what the scenario changes, in plain words
 }
 
-func CompareForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario) (*Comparison, error) {
-	base, err := ForecastFrom(d, now, horizon, nil)
+// Forecast modes: plan projects the budget lines (the default), history
+// the averages of the past year, both the plan with history beside it.
+const (
+	ModePlan    = "plan"
+	ModeHistory = "history"
+	ModeBoth    = "both"
+)
+
+func forecastIn(mode string, d *sql.DB, now time.Time, horizon int, sc *Scenario) (*Forecast, error) {
+	if mode == ModeHistory {
+		return ForecastFrom(d, now, horizon, sc)
+	}
+	return PlanForecast(d, now, horizon, sc, PlanOptions{})
+}
+
+func CompareForecast(d *sql.DB, now time.Time, horizon int, mode string, sc *Scenario) (*Comparison, error) {
+	switch mode {
+	case "":
+		mode = ModePlan
+	case ModePlan, ModeHistory, ModeBoth:
+	default:
+		return nil, fmt.Errorf("mode is plan, history or both")
+	}
+	base, err := forecastIn(mode, d, now, horizon, nil)
 	if err != nil {
 		return nil, err
 	}
 	c := &Comparison{Baseline: base}
+	if mode == ModeBoth {
+		if c.History, err = ForecastFrom(d, now, horizon, nil); err != nil {
+			return nil, err
+		}
+	}
 	if sc == nil {
 		return c, nil
 	}
-	alt, err := ForecastFrom(d, now, horizon, sc)
+	alt, err := forecastIn(mode, d, now, horizon, sc)
 	if err != nil {
 		return nil, err
 	}

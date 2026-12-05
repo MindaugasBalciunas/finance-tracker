@@ -31,6 +31,10 @@ func seed(t *testing.T, d *sql.DB) {
 	d.Exec(`INSERT INTO trades(date,action,ticker,shares,price,currency,created_at) VALUES('2026-01-01','buy','VWCE',1.5,120.25,'EUR','x')`)
 	// The wish list holding money in an account, and a trip in history.
 	d.Exec(`INSERT INTO goals(id,name,target,created_at,updated_at) VALUES(1,'Sauna',600000,'x','x')`)
+	// A trip paid from the Food line's fund (any line id: no foreign key).
+	if _, err := d.Exec(`INSERT INTO goals(id,name,target,tag,funding_line_id,created_at,updated_at) VALUES(2,'Italy',335200,'trip:italy',` + fmt.Sprint(b.ID) + `,'x','x')`); err != nil {
+		t.Fatal(err)
+	}
 	d.Exec(`INSERT INTO goal_moves(goal_id,month,amount,kind,account_id,created_at) VALUES(1,'2026-09',150000,'manual','swed','x')`)
 	d.Exec(`INSERT INTO trip_history(tag,state,updated_at) VALUES('trip:egypt','done','x')`)
 	// A recurring item and the payment marked as it (Lidl's row, id 1).

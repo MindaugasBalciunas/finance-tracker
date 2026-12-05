@@ -476,6 +476,7 @@ export type MonthReview = {
 export type LoanDetails = {
   lender?: string; asset_id?: string; base_rate: number; base_rate_name?: string; margin: number; rate_reset_date?: string
   monthly_payment: number; payment_day?: number; end_date?: string; start_date?: string; start_principal?: number
+  forecast_base_rate?: number
 }
 /** /loans: one loan with its schedule, equity and what's left to pay. */
 export type LoanView = {

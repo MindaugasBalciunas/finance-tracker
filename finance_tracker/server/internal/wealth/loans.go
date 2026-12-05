@@ -280,3 +280,76 @@ func RebuildLoanHistory(d *sql.DB, loanID string) (int, error) {
 	}
 	return n, tx.Commit()
 }
+
+// Annuity is the monthly payment that repays bal over n months at ratePct
+// a year.
+func Annuity(bal, ratePct float64, n int) float64 {
+	if n <= 0 {
+		return bal
+	}
+	r := ratePct / 100 / 12
+	if r <= 0 {
+		return bal / float64(n)
+	}
+	return bal * r / (1 - math.Pow(1+r, -float64(n)))
+}
+
+// PaymentAfterReset is the loan's payment once its base rate resets to
+// baseRate (the margin stays): the balance is run forward at today's rate
+// and payment through the payments up to the reset date (one on the reset
+// day itself is still at the old rate), then repaid by the end date. The new payment counts from the first payment after the
+// reset date — a reset on 17 February re-prices the March payment (€1,361.66 → €1,416.58
+// at 3.07% + 1.30%). ok is false when the loan has no reset date or no
+// terms to compute from.
+func PaymentAfterReset(v LoanView, baseRate float64) (from string, pay money.Cents, ok bool) {
+	d := v.Details
+	reset, err := time.Parse("2006-01-02", d.RateResetDate)
+	if err != nil || v.Balance <= 0 || baseRate < 0 {
+		return "", 0, false
+	}
+	bal := v.Balance.Float()
+	oldPay := d.MonthlyPayment
+	if oldPay <= 0 {
+		oldPay = Annuity(bal, v.Rate, v.MonthsLeft)
+	}
+	day := d.PaymentDay
+	if day <= 0 {
+		day = 1
+	}
+	balDate, err := time.Parse("2006-01-02", v.BalanceDate)
+	if err != nil {
+		return "", 0, false
+	}
+	r := v.Rate / 100 / 12
+	paid := 0
+	for m := time.Date(balDate.Year(), balDate.Month(), 1, 0, 0, 0, 0, time.UTC); ; m = m.AddDate(0, 1, 0) {
+		payOn := time.Date(m.Year(), m.Month(), min(day, daysIn(m)), 0, 0, 0, 0, time.UTC)
+		if payOn.After(reset) {
+			break // the reset-day payment is still at the old rate
+		}
+		if !payOn.After(balDate) {
+			continue
+		}
+		bal -= oldPay - bal*r
+		paid++
+	}
+	// The first payment after the reset date carries the new rate: later
+	// the same month when the payment day is after the reset day, else next
+	// month (a payment on the reset day itself is still the old one).
+	first := time.Date(reset.Year(), reset.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+	if min(day, daysIn(reset)) > reset.Day() {
+		first = time.Date(reset.Year(), reset.Month(), 1, 0, 0, 0, 0, time.UTC)
+	}
+	n := v.MonthsLeft - paid
+	if end, err := time.Parse("2006-01-02", d.EndDate); err == nil {
+		n = (end.Year()-first.Year())*12 + int(end.Month()-first.Month()) + 1
+	}
+	if n <= 0 || bal <= 0 {
+		return "", 0, false
+	}
+	return first.Format("2006-01"), money.FromFloat(Annuity(bal, baseRate+d.Margin, n)), true
+}
+
+func daysIn(m time.Time) int {
+	return time.Date(m.Year(), m.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
+}

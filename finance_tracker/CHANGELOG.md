@@ -1,5 +1,25 @@
 # Changelog
 
+## 3.7.0 — The forecast follows your plan; a trip can be paid from its budget line
+
+### Plan → Forecast
+- **The year ahead comes from your budget lines.** Each month uses the lines' own steps: alimony at €1,067 from January, food at €420, the ETF at €1,340 from June. It used to repeat this month's plan all year and guess spending from the past year's averages, so it showed a different year from the plan you had written.
+- **Spending lines count what they usually use.** A line that has used 60% of its limit over the last six months is forecast at 60%. Lines that are funds count in full. Spending no line covers counts at its median month.
+- **Tap a month to see where each amount comes from**, e.g. "Alimony · step from 2027-01" or "Utilities · line × 0.60 usage".
+- **Income tax comes out in April**, before the 1 May deadline.
+- **Plan against the past year:** each spending line's plan beside what the last 12 months really took. Leisure & shopping, planned at €180, has averaged €527.
+- "From the past year" switches back to the old forecast from averages.
+
+### Wealth → Loans
+- **Base % expected at the reset.** Enter the rate you expect at the next reset (today's 6M EURIBOR), and the forecast re-prices the payment from the month after it: €1,361.66 → €1,416.58 at 3.07% + 1.30%. If you put your own step on the loan line from that month, your step wins.
+
+### Plan → Goals
+- **Paid from a budget line.** A goal can be paid from a spending line's fund ("Paid from: Travel"). Its progress then counts the fund and what you spent under its trip tag: €3,352 − €380 spent − €1,050 in Travel = €1,922 to go. It is judged against what the line adds by its date, takes nothing from the month's left over, and the forecast no longer adds the €2,972 on top of the line in March.
+- Ask CFO and the MCP tools can read the forecast by mode and link a goal to a line.
+
+### Security
+- The web app's router is updated to 7.18.7, which fixes two reported React Router issues. Neither could be exploited in this app, which has no server-side rendering, but `npm audit` is clean again.
+
 ## 3.6.2 — Claude shows the app's logo for the Finance Tracker connector
 
 ### Connecting an AI app

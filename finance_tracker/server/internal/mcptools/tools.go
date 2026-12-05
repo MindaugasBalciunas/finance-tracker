@@ -199,6 +199,7 @@ type goalArgs struct {
 	URL         *string  `json:"url,omitempty"`
 	Status      *string  `json:"status,omitempty" jsonschema:"active | bought | dropped"`
 	Tag         *string  `json:"tag,omitempty" jsonschema:"trip:<name> makes it a planned trip"`
+	FundingLine *int64   `json:"funding_line_id,omitempty" jsonschema:"budget line id whose fund pays for it (Travel for a trip); 0 = funded from the month's left over"`
 	PriorityIDs []int64  `json:"priority_ids,omitempty" jsonschema:"goal ids first to last, to reorder"`
 }
 
@@ -237,6 +238,7 @@ type stressArgs struct {
 }
 
 type forecastArgs struct {
+	Mode        string   `json:"mode,omitempty" jsonschema:"plan (default: from the budget lines and their steps) | history (from the past year's averages) | both (plan with history beside it)"`
 	Gross       float64  `json:"gross,omitempty" jsonschema:"a new gross salary per month, EUR (LT taxes applied)"`
 	Income      *float64 `json:"income,omitempty" jsonschema:"or a net income per month, EUR"`
 	Saving      *float64 `json:"saving,omitempty" jsonschema:"saving lines per month, EUR"`
@@ -585,7 +587,7 @@ func New(call Caller) *mcp.Server {
 		func(ctx context.Context, r *mcp.CallToolRequest, a monthArgs) (*mcp.CallToolResult, any, error) {
 			return text(call("GET", "/goals", vals("month", a.Month), nil))
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "save_goal", Description: "WRITES — read-write token. Adds a wish-list goal (no id) or changes one (only the fields given change); priority_ids reorders the list. Confirm first."},
+	mcp.AddTool(s, &mcp.Tool{Name: "save_goal", Description: "WRITES — read-write token. Adds a wish-list goal (no id) or changes one (only the fields given change); funding_line_id pays it from a budget line's fund (then the forecast doesn't add it on top); priority_ids reorders the list. Confirm first."},
 		func(ctx context.Context, r *mcp.CallToolRequest, a goalArgs) (*mcp.CallToolResult, any, error) {
 			if len(a.PriorityIDs) > 0 {
 				if _, err := call("POST", "/goals/order", nil, map[string]any{"ids": a.PriorityIDs}); err != nil {
@@ -610,6 +612,9 @@ func New(call Caller) *mcp.Server {
 			}
 			if a.Target != nil {
 				body["target"] = *a.Target
+			}
+			if a.FundingLine != nil {
+				body["funding_line_id"] = *a.FundingLine
 			}
 			if a.ID > 0 {
 				return text(call("PUT", fmt.Sprintf("/goals/%d", a.ID), nil, body))
@@ -651,13 +656,15 @@ func New(call Caller) *mcp.Server {
 		func(ctx context.Context, r *mcp.CallToolRequest, a historyArgs) (*mcp.CallToolResult, any, error) {
 			return text(call("GET", "/balances", vals("account", a.AccountID, "from", a.From, "limit", "400"), nil))
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "get_forecast", Description: "Cash (checking, savings, cash) month by month for the next 12 months: the plan's income, obligations and saving, usual everyday spending, the one-off allowance, dated yearly bills and wish-list goals in their month; the first month below the emergency target or out of cash. Pass scenario fields to compare a what-if with the baseline (it does the arithmetic — use it instead of calculating). Bonuses and extra investing are not in the baseline."},
+	mcp.AddTool(s, &mcp.Tool{Name: "get_forecast", Description: "Cash (checking, savings, cash) month by month for the next 12 months. Default mode plan: each month from the budget lines with their steps (income; fixed, with the mortgage re-priced after its rate reset; saving; spending lines at their usual use of the limit; spending no line covers at its median month), every amount with its source in lines; plus dated yearly bills, income tax in April and wish-list goals not paid from a budget line; compare puts each spending line's plan beside its last 12 months. mode history: the older forecast from the past year's averages; both: the plan with history beside it. Says the first month below the emergency target or out of cash. Pass scenario fields to compare a what-if with the baseline (it does the arithmetic — use it instead of calculating). Bonuses and extra investing are not in the baseline."},
 		func(ctx context.Context, r *mcp.CallToolRequest, a forecastArgs) (*mcp.CallToolResult, any, error) {
+			mode := a.Mode
 			if a.Gross == 0 && a.Income == nil && a.Saving == nil && a.EverydayPct == 0 && len(a.Purchases) == 0 && len(a.SkipGoals) == 0 {
-				return text(call("GET", "/forecast", nil, nil))
+				return text(call("GET", "/forecast", vals("mode", mode), nil))
 			}
+			a.Mode = ""
 			b, _ := json.Marshal(a)
-			return text(call("GET", "/forecast", vals("scenario", string(b)), nil))
+			return text(call("GET", "/forecast", vals("scenario", string(b), "mode", mode), nil))
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "get_stress_test", Description: "Crisis stress tests over the next 24 months, from the cash forecast: losing income (job loss 6 months, long job search 12 months, 20% pay cut, long illness, parental leave), markets falling (2008-size crash, crypto winter, housing slump with rates up), costs rising (Euribor +3 points, inflation like 2022, a €10,000 bill) and several at once (deep recession, 1970s stagflation, everything at once). Each says when cash would run short; investing stops first (saving_cut, level pause = nothing to sell), then reserves are sold (investments, crypto, III pillar after ~15% tax — never the II pillar, property or car), whether even those run out (short = deepest shortfall), the cost lost for good (cost) apart from the drop still held on paper (paper_loss; locked_in = the part made real by selling after it), and levers; plus the no-income runway and the emergency target in months of a usual month's cost (floor_months) against the months it was set to (target_months). Pass shock fields to test a crisis of your own (it does the arithmetic — use it instead of calculating)."},
 		func(ctx context.Context, r *mcp.CallToolRequest, a stressArgs) (*mcp.CallToolResult, any, error) {
