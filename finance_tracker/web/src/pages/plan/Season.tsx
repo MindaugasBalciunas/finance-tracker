@@ -5,7 +5,7 @@ import { NumberInput, Toggle } from '../../components/ui'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-type Suggestion = { weights: number[]; months_used: number; basis: string }
+type Suggestion = { weights: number[]; months_used: number; basis: string; enough: boolean }
 
 /** A seasonal profile: 12 weights, January first, the base multiplied by
  *  the month's weight every year. The server scales them to average 1.00,
@@ -28,7 +28,7 @@ export function SeasonEditor({ id, base, fund, season, onChange }: { id?: number
     try {
       const s = await api.get<Suggestion>(`/budgets/${id}/season-suggestion`)
       setSugg(s)
-      onChange(s.weights)
+      if (s.enough) onChange(s.weights) // too sparse: say so, leave the months as they are
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }
   }
   return (
@@ -53,7 +53,7 @@ export function SeasonEditor({ id, base, fund, season, onChange }: { id?: number
               ? 'Weights average to 1.00 when saved. A fund still puts the same amount aside every month; the euros are what the forecast expects it to spend.'
               : 'Weights average to 1.00 when saved; the euros under each are what that month gets.'}</span>
           </div>
-          {sugg && <p className="text-xs text-muted">From {sugg.basis}.</p>}
+          {sugg && <p className={sugg.enough ? 'text-xs text-muted' : 'text-xs text-warn'}>{sugg.enough ? `From ${sugg.basis}.` : `${sugg.basis[0].toUpperCase()}${sugg.basis.slice(1)}.`}</p>}
           {err && <p className="text-xs text-bad">{err}</p>}
         </div>
       )}

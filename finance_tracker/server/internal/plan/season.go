@@ -19,7 +19,16 @@ type SeasonSuggestion struct {
 	Weights    [12]float64 `json:"weights"`
 	MonthsUsed int         `json:"months_used"`
 	Basis      string      `json:"basis"`
+	// Enough: the past shows a season. False when spending is too sparse to
+	// read one — a few gifts a year gave January ×0 and December ×3.72;
+	// such costs are planned one-offs, not a season. Weights are then even.
+	Enough bool `json:"enough"`
 }
+
+const (
+	seasonMinMonths = 8   // months with spending needed to read a season
+	seasonMaxZero   = 0.3 // share of calendar months at zero that means "events, not a season"
+)
 
 const (
 	seasonMonths = 24 // the most months the profile looks back
@@ -95,6 +104,17 @@ func SuggestSeason(b Budget, fixed []Budget, txs []ledger.Tx, exclude map[int64]
 		perCal[m.Month()-1] = append(perCal[m.Month()-1], byMonth[ym].Float())
 		n++
 	}
+	withSpend := 0
+	for _, v := range byMonth {
+		if v > 0 {
+			withSpend++
+		}
+	}
+	if withSpend < seasonMinMonths {
+		s.MonthsUsed = n
+		s.Basis = fmt.Sprintf("not enough to see a season: spending in %d of %d months — plan the occasional ones as one-offs instead", withSpend, n)
+		return s
+	}
 	var med [12]float64
 	var sum float64
 	have := 0
@@ -109,6 +129,17 @@ func SuggestSeason(b Budget, fixed []Budget, txs []ledger.Tx, exclude map[int64]
 	if have == 0 || sum <= 0 {
 		s.Basis = "not enough spending to see a season"
 		s.MonthsUsed = n
+		return s
+	}
+	zero := 0
+	for i := range perCal {
+		if len(perCal[i]) > 0 && med[i] == 0 {
+			zero++
+		}
+	}
+	if float64(zero) > seasonMaxZero*float64(have) {
+		s.MonthsUsed = n
+		s.Basis = fmt.Sprintf("not enough to see a season: %d of %d calendar months usually have nothing — plan the occasional ones as one-offs instead", zero, have)
 		return s
 	}
 	mean := sum / float64(have)
@@ -133,7 +164,7 @@ func SuggestSeason(b Budget, fixed []Budget, txs []ledger.Tx, exclude map[int64]
 	for i := range s.Weights {
 		s.Weights[i] = math.Round(s.Weights[i]*100) / 100
 	}
-	s.MonthsUsed = n
+	s.MonthsUsed, s.Enough = n, true
 	cut := "one-offs of €250 or more"
 	if p90 > OneOff.Float() {
 		cut = "one-offs above " + eurPlain(p90)

@@ -142,17 +142,24 @@ func Patch(d *sql.DB, p BudgetPatch, now time.Time) (Budget, error) {
 			return Budget{}, errors.New("amount must be positive")
 		}
 		amt := money.FromFloat(*p.Amount)
-		if b.ID != 0 && amt != b.Amount {
-			switch {
-			case p.AllMonths:
-				from = ""
-			case p.FromMonth != "":
-				from = p.FromMonth
-			default:
-				from = now.Format("2006-01")
-			}
+		// The month the change starts: a change is one when it differs from
+		// what that month has now, not from the latest step — Dating €680 →
+		// €250 in December was dropped because April's step was €250.
+		target := now.Format("2006-01")
+		switch {
+		case p.AllMonths:
+			target = ""
+		case p.FromMonth != "":
+			target = p.FromMonth
 		}
-		b.Amount = amt
+		switch {
+		case b.ID == 0:
+			b.Amount = amt
+		case p.AllMonths || amt != b.BaseFor(target):
+			from, b.Amount = target, amt
+		}
+		// Unchanged: the latest step is rewritten as it is (b.Amount is its
+		// amount), never with this month's figure.
 	}
 	if err := Save(d, &b, from); err != nil {
 		return Budget{}, err

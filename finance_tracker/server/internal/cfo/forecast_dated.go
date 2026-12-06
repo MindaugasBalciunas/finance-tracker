@@ -19,11 +19,15 @@ type datedOpts struct {
 	// 1 May; the plan forecast takes it out in April so the money is there
 	// before the deadline, the history forecast keeps May.
 	taxMonth int
-	// linked: the active spending lines whose goals are left out — the line
-	// already spends for them (the Italy trip from Travel), so adding the
-	// goal too counted €2,972 twice in March. A goal whose line is not
-	// among them is added as before.
-	linked map[int64]bool
+	// plannedByTag: planned one-offs still to pay, by tag. A goal carrying
+	// the tag is added only for what they don't cover (plan forecast).
+	plannedByTag map[string]money.Cents
+	// taxPlanned: tax years whose income tax is a planned one-off already,
+	// so the automatic estimate stays out.
+	taxPlanned map[int]bool
+	// linkedMonthly: monthly (non-fund) spending lines; a goal linked to one
+	// is paid by its monthly amount and isn't added again.
+	linkedMonthly map[int64]bool
 }
 
 // datedItems are what has a date in the horizon: yearly and quarterly bills
@@ -87,6 +91,9 @@ func datedItems(d *sql.DB, txs []ledger.Tx, now time.Time, horizonEnd string, co
 	// Income tax settled with the declaration (the 25% bracket, interest and
 	// gains above their exemptions, less a 3rd-pillar refund).
 	for _, y := range []int{now.Year() - 1, now.Year()} {
+		if o.taxPlanned[y] {
+			continue
+		}
 		tx, err := Tax(d, y, now)
 		if err != nil || tx.Due-tx.Refund == 0 {
 			continue
@@ -113,7 +120,10 @@ func datedItems(d *sql.DB, txs []ledger.Tx, now time.Time, horizonEnd string, co
 	if gs, err := goals.List(d); err == nil {
 		for _, g := range gs {
 			left := g.Target - g.Spent
-			if g.Status != "active" || left <= 0 || skip[g.ID] || o.linked[g.FundingLineID] {
+			if g.Tag != "" {
+				left -= o.plannedByTag[g.Tag]
+			}
+			if g.Status != "active" || left <= 0 || skip[g.ID] || o.linkedMonthly[g.FundingLineID] {
 				continue
 			}
 			if g.TargetDate == "" || g.TargetDate > horizonEnd {

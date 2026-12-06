@@ -4,10 +4,10 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
-	"ft/internal/goals"
 	"ft/internal/insights"
 	"ft/internal/ledger"
 	"ft/internal/money"
@@ -115,30 +115,55 @@ func PlanForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario, o PlanOpt
 	f.Floor = insights.ComputeFI(txs, cats, book, settings, now).Emergency.Target
 
 	horizonEnd := time.Date(now.Year(), now.Month()+time.Month(horizon)+1, 0, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
-	lineIDs := map[int64]bool{}
-	for _, b := range active {
-		lineIDs[b.ID] = b.Kind == "spending"
+	// Planned one-offs still to pay, by tag: a goal they belong to (the
+	// Italy trip's balance, lessons and rental, all tagged with its trip)
+	// is added only for what they don't cover — they come out on their
+	// lines already, and €2,972 was counted twice in March. And a planned
+	// income tax payment replaces the automatic estimate.
+	txByID := map[int64]*ledger.Tx{}
+	for i := range txs {
+		txByID[txs[i].ID] = &txs[i]
 	}
-	dated, _, unscheduled := datedItems(d, txs, now, horizonEnd, covered, datedOpts{taxMonth: 4, linked: lineIDs}, sc)
-	f.Unscheduled = unscheduled
-	// A goal paid from a line's fund: what the fund holds for it now is in
-	// today's cash and goes in the goal's month (the line's later
-	// additions are already spent month by month).
-	if linked, err := goals.Linked(d, now); err == nil {
-		skip := map[int64]bool{}
-		if sc != nil {
-			for _, id := range sc.SkipGoals {
-				skip[id] = true
-			}
-		}
-		for _, g := range linked {
-			if g.Status != "active" || g.Fund.Held <= 0 || skip[g.ID] || !lineIDs[g.Fund.LineID] || g.TargetDate == "" || g.TargetDate > horizonEnd {
+	byTag := map[string]money.Cents{}
+	taxPlanned := map[int]bool{}
+	for _, l := range cur.Lines {
+		for _, p := range l.PlannedItems {
+			if p.Status == "skipped" {
 				continue
 			}
-			m := max(g.TargetDate[:7], thisM)
-			dated[m] = append(dated[m], ForecastItem{ID: g.ID, Label: g.Name + " (from the " + g.Fund.Line + " fund)", Kind: "fund", Amount: g.Fund.Held})
+			for _, tag := range p.Tags {
+				switch {
+				case p.Status == "planned" && p.Month() >= thisM:
+					byTag[tag] += p.Amount
+				case p.Status == "matched":
+					// Paid by payments without the tag (matched by the shop):
+					// gone from cash but not in the goal's spent — count them.
+					for _, id := range p.MatchedTxIDs {
+						if t := txByID[id]; t != nil && !hasTag(t.Tags, tag) {
+							byTag[tag] += t.Amount
+						}
+					}
+				}
+			}
+			// The income tax itself: category finance.taxes, due with the
+			// declaration (April–May). Property or car tax at other times,
+			// or anything uncategorised, leaves the estimate in.
+			if m := p.Month(); p.Category == "finance.taxes" && len(m) == 7 && (m[5:] == "04" || m[5:] == "05") {
+				y, _ := strconv.Atoi(m[:4])
+				taxPlanned[y-1] = true
+			}
 		}
 	}
+	// A goal linked to a line that isn't a fund is paid by that line's
+	// monthly amount, already in each month: it isn't added again.
+	linkedMonthly := map[int64]bool{}
+	for _, l := range cur.Lines {
+		if l.Kind == "spending" && !l.Fund {
+			linkedMonthly[l.ID] = true
+		}
+	}
+	dated, _, unscheduled := datedItems(d, txs, now, horizonEnd, covered, datedOpts{taxMonth: 4, plannedByTag: byTag, taxPlanned: taxPlanned, linkedMonthly: linkedMonthly}, sc)
+	f.Unscheduled = unscheduled
 	if sc != nil {
 		for _, p := range sc.Purchases {
 			if p.Amount > 0 && p.Month != "" {
@@ -158,22 +183,19 @@ func PlanForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario, o PlanOpt
 	for _, c := range other {
 		otherTotal += c.Amount
 	}
-	// What each fund's planned one-offs come to over the year ahead.
-	fundAhead := map[int64]money.Cents{}
-	yearEnd := addMonthsYM(thisM, 11)
-	for _, l := range cur.Lines {
-		for _, p := range l.PlannedItems {
-			// Paid ones this year count too, so confirming a match doesn't
-			// move the fund's regular spending.
-			if m := p.Month(); m >= thisM && m <= yearEnd && l.FundIn(m) {
-				fundAhead[l.ID] += p.Counted()
-			}
-		}
-	}
+	// A fund's money leaves cash only when it is spent: through its planned
+	// one-offs, and its usual unplanned spending — the median month of the
+	// last twelve, without trips and payments already matched to a planned
+	// one-off, at most the line's amount. What it puts aside stays in cash
+	// until then: counting Travel's €650 a month as spent took €1,680 too
+	// much out by March.
+	fundRegular, fundSpentNow := fundUsual(cur.Lines, txs, now)
 	usage := map[int64]float64{}
 	for _, l := range cur.Lines {
 		usage[l.ID] = usageMax
-		if l.Kind == "spending" && !l.FundIn(thisM) && !o.NoUsage {
+		// Not on a seasonal line: its last six months are another season —
+		// summer's 0.60 cut February's heating to €243.
+		if l.Kind == "spending" && !l.FundIn(thisM) && !o.NoUsage && l.Season == nil {
 			usage[l.ID] = UsageFactor(l.History, thisM)
 		}
 	}
@@ -204,12 +226,11 @@ func PlanForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario, o PlanOpt
 				}
 			case "spending":
 				if b.FundIn(m) {
-					// A fund pays its planned one-offs on their dates; the rest
-					// of its amount is the line's regular spending, so the
-					// year's total stays the line's and isn't counted twice.
-					if ahead := fundAhead[b.ID]; ahead > 0 {
-						amt = max(0, amt-ahead/12)
-						src += fmt.Sprintf(" less %s a month of planned one-offs", eurN(ahead/12))
+					usual := min(fundRegular[b.ID], b.MonthlyShare(b.BaseFor(m)))
+					amt = money.FromFloat(usual.Float() * b.Weight(m))
+					src = fmt.Sprintf("fund: usual unplanned %s", eurN(usual))
+					if w := b.Weight(m); w != 1 {
+						src += fmt.Sprintf(" × %.2f season", w)
 					}
 				} else if u := usage[b.ID]; u < 1 {
 					amt = money.FromFloat(amt.Float() * u)
@@ -284,6 +305,18 @@ func PlanForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario, o PlanOpt
 				left := max(0, fm.Lines[j].Amount-max(0, l.MonthSpent))
 				if l.MonthSpent > 0 {
 					fm.Lines[j].Source += fmt.Sprintf(", less %s done", eurN(min(l.MonthSpent, fm.Lines[j].Amount)))
+				}
+				if l.Kind == "spending" && l.FundIn(m) {
+					// A fund: its usual month less the usual kind of spending
+					// done, plus its planned one-offs not paid yet — trip
+					// spending this month doesn't use up an unpaid one-off.
+					usual := money.FromFloat(min(fundRegular[l.ID], l.Budget.MonthlyShare(l.BaseFor(m))).Float() * l.Weight(m))
+					left = max(0, usual-fundSpentNow[l.ID])
+					for _, p := range plan.ItemsIn(l.PlannedItems, l.ID, m) {
+						if p.Status == "planned" {
+							left += p.Amount
+						}
+					}
 				}
 				fm.Lines[j].Amount = left
 				switch l.Kind {
@@ -549,4 +582,79 @@ func addMonthsYM(m string, n int) string {
 		return m
 	}
 	return t.AddDate(0, n, 0).Format("2006-01")
+}
+
+// fundUsual: each fund line's usual unplanned spending a month — the median
+// of the last 12 complete months of what it paid, leaving out trip
+// spending (trip:* tags), payments matched to a planned one-off and what a
+// fixed line claims; at most the line's own amount.
+//
+// Also returns what each fund paid so far this month of that same kind.
+func fundUsual(lines []plan.Line, txs []ledger.Tx, now time.Time) (usual, spentNow map[int64]money.Cents) {
+	thisM := now.Format("2006-01")
+	from := time.Date(now.Year(), now.Month()-12, 1, 0, 0, 0, 0, time.UTC).Format("2006-01")
+	matched := map[int64]bool{}
+	var fixed []plan.Budget
+	for _, l := range lines {
+		if l.Kind == "fixed" {
+			fixed = append(fixed, l.Budget)
+		}
+		for _, p := range l.PlannedItems {
+			for _, id := range p.MatchedTxIDs {
+				matched[id] = true
+			}
+		}
+	}
+	out, now0 := map[int64]money.Cents{}, map[int64]money.Cents{}
+	for _, l := range lines {
+		// Every fund, one that starts later too: from its start it spends
+		// this usual month.
+		if l.Kind != "spending" || !l.Fund {
+			continue
+		}
+		months := map[string]money.Cents{}
+		for i := range txs {
+			t := &txs[i]
+			m := t.Date[:7]
+			if t.Kind != "expense" || m < from || m > thisM || matched[t.ID] || tripTagged(t.Tags) || !l.Matches(t) {
+				continue
+			}
+			claimed := false
+			for _, f := range fixed {
+				claimed = claimed || f.Matches(t)
+			}
+			if claimed {
+				continue
+			}
+			if m == thisM {
+				now0[l.ID] += t.Amount
+			} else {
+				months[m] += t.Amount
+			}
+		}
+		series := make([]money.Cents, 12)
+		for i := range series {
+			series[i] = months[time.Date(now.Year(), now.Month()-time.Month(12-i), 1, 0, 0, 0, 0, time.UTC).Format("2006-01")]
+		}
+		out[l.ID] = medianCents(series) // capped per month by the line's amount then
+	}
+	return out, now0
+}
+
+func hasTag(tags []string, tag string) bool {
+	for _, t := range tags {
+		if t == tag {
+			return true
+		}
+	}
+	return false
+}
+
+func tripTagged(tags []string) bool {
+	for _, t := range tags {
+		if strings.HasPrefix(t, "trip:") {
+			return true
+		}
+	}
+	return false
 }

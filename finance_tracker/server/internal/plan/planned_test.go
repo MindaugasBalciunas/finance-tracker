@@ -469,3 +469,96 @@ func TestABaseStepAndAnOverrideShareAMonth(t *testing.T) {
 		}
 	}
 }
+
+// K1: Dating has €680 in December and €250 from April. Setting December
+// to €250 is a change (December has €680), not "the same as the latest
+// step"; setting March to what March already has changes nothing — least
+// of all April's step.
+func TestAnAmountChangeIsJudgedAgainstItsOwnMonth(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	b := saveLine(t, d, plan.Budget{Name: "Dating", Kind: "spending", Categories: []string{"dating"}, Amount: E(200)})
+	for _, s := range []plan.Step{{FromMonth: "2026-12", Amount: E(680)}, {FromMonth: "2027-01", Amount: E(250)}, {FromMonth: "2027-03", Amount: E(400)}, {FromMonth: "2027-04", Amount: E(250)}} {
+		b.Amount = s.Amount
+		plan.Save(d, &b, s.FromMonth)
+	}
+	amt := 250.0
+	got, err := plan.Patch(d, plan.BudgetPatch{ID: b.ID, Amount: &amt, FromMonth: "2026-12"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AmountFor("2026-12") != E(250) {
+		t.Errorf("december still %v", got.AmountFor("2026-12"))
+	}
+	same := 400.0
+	got, _ = plan.Patch(d, plan.BudgetPatch{ID: b.ID, Amount: &same, FromMonth: "2027-03"}, now)
+	if got.AmountFor("2027-03") != E(400) || got.AmountFor("2027-04") != E(250) || got.Amount != E(250) {
+		t.Errorf("march %v april %v base %v", got.AmountFor("2027-03"), got.AmountFor("2027-04"), got.Amount)
+	}
+	// A rename alone leaves every step as it is.
+	name := "Dates"
+	got, _ = plan.Patch(d, plan.BudgetPatch{ID: b.ID, Name: &name}, now)
+	if got.AmountFor("2026-12") != E(250) || got.AmountFor("2027-03") != E(400) || got.AmountFor("2027-04") != E(250) {
+		t.Errorf("rename moved amounts: %+v", got.Steps)
+	}
+}
+
+// K6: four gifts in 24 months is no season — January ×0 and December
+// ×3.72 came out of it. The suggestion says so and keeps months even.
+func TestSparseSpendingSuggestsNoSeason(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	b := plan.Budget{ID: 1, Name: "Gifts", Kind: "spending", Categories: []string{"gifts"}, Amount: E(80)}
+	var txs []ledger.Tx
+	for i, date := range []string{"2025-03-10", "2025-12-12", "2026-06-01", "2026-12-01"} {
+		txs = append(txs, ledger.Tx{ID: int64(i + 1), Date: date, Kind: "expense", Amount: E(120), Category: "gifts"})
+	}
+	s := plan.SuggestSeason(b, nil, txs, nil, now)
+	if s.Enough || s.Weights[0] != 1 || s.Weights[11] != 1 {
+		t.Errorf("sparse: %+v", s)
+	}
+}
+
+// K6, the other rule: spending in most months but nothing in five calendar
+// months of the year is events, not a season.
+func TestMostlyEmptyMonthsSuggestNoSeason(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	b := plan.Budget{ID: 1, Name: "Gifts", Kind: "spending", Categories: []string{"gifts"}, Amount: E(80)}
+	var txs []ledger.Tx
+	id := int64(0)
+	for _, y := range []int{2025, 2026} {
+		for _, m := range []int{3, 5, 6, 9, 11, 12, 2} {
+			date := fmt.Sprintf("%d-%02d-10", y, m)
+			if date >= "2026-12" || date < "2024-12" {
+				continue
+			}
+			id++
+			txs = append(txs, ledger.Tx{ID: id, Date: date, Kind: "expense", Amount: E(60), Category: "gifts"})
+		}
+	}
+	if s := plan.SuggestSeason(b, nil, txs, nil, now); s.Enough {
+		t.Errorf("five empty calendar months read as a season: %+v", s)
+	}
+}
+
+// K1 on the default path: no from_month means this month, judged against
+// this month's amount; a brand-new line takes its amount as it is.
+func TestAnAmountChangeWithoutAMonthStartsThisMonth(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	amt := 300.0
+	name, kind := "Food", "spending"
+	cats := []string{"food"}
+	nb, err := plan.Patch(d, plan.BudgetPatch{Name: &name, Kind: &kind, Categories: &cats, Amount: &amt}, now)
+	if err != nil || nb.AmountFor("2020-01") != E(300) {
+		t.Fatalf("new line %+v %v", nb, err)
+	}
+	b := nb
+	b.Amount = E(450)
+	plan.Save(d, &b, "2026-12")
+	b.Amount = E(300)
+	plan.Save(d, &b, "2027-01")
+	got, _ := plan.Patch(d, plan.BudgetPatch{ID: b.ID, Amount: &amt}, now) // December to €300
+	if got.AmountFor("2026-12") != E(300) || got.AmountFor("2026-11") != E(300) {
+		t.Errorf("dec %v nov %v", got.AmountFor("2026-12"), got.AmountFor("2026-11"))
+	}
+}

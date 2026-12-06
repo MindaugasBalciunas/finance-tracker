@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.9.1 — The forecast matches your plan: April ≈ €6,550, not €2,600
+
+Six bugs found on real data after 3.9.0, fixed:
+
+### Plan → Forecast
+- **A fund's money is spent when it is spent.** Travel's €650 a month used to count as gone every month, although it only spends on its planned dates (Novaturas in January, the rental in March). A fund now spends its planned one-offs and its usual unplanned month (the median of the last 12, without trips). What it puts aside stays in your cash until then.
+- **A trip planned as one-offs isn't counted twice.** Italy skiing's balance, lessons, ferry and rental are planned on Travel and Leisure under its tag. The goal now comes out only for what they don't cover (€30, not €2,972).
+- **Seasonal lines skip the usage factor.** Summer's 0.60 had cut February's heating to €243. It is now €405 (€230 × 1.76).
+- **A planned income tax payment replaces the estimate.** A one-off with category finance.taxes in April or May stands for the year's income tax, so April no longer has €1,412 twice. A property tax planned at another time leaves the estimate in.
+- A goal linked to a monthly (non-fund) line is still paid by that line's monthly amount and isn't added on top. A fund that starts later spends its usual month from its start.
+
+### Plan → Budget
+- **Changing a month to the same amount as the latest step is saved.** Dating €680 → €250 in December was dropped because April's step was also €250. Setting a month to what it already has no longer touches the latest step either.
+- **No season from a few payments.** "Suggest from the past" now says when the spending is too sparse to read a season (under 8 months with spending, or many empty months) and leaves the months as they are. Gifts got January ×0 and December ×3.72 from four gifts; turn its season off and plan the gifts as one-offs.
+
 ## 3.9.0 — A budget line can follow the seasons
 
 ### Plan → Budget → Edit line

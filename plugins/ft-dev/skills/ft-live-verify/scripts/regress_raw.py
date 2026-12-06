@@ -304,8 +304,26 @@ if fc.get('mode') == 'plan':
     for m in fc['months']:
         for kind in ('fixed', 'saving', 'spending', 'other'):
             eq(f"Plan forecast {m['month']} {kind} = its lines", sum(x['amount'] for x in (m.get('lines') or []) if x['kind'] == kind), m.get(kind) or 0, 0.05)
-    linked = {gid for (gid,) in db.execute("SELECT id FROM goals WHERE status='active' AND funding_line_id<>0")}
-    check('Plan forecast leaves out goals paid from a line', not any(x.get('id') in linked for m in fc['months'] for x in (m.get('dated') or []) if x['kind'] == 'goal'), 'a linked goal is in the forecast')
+    # A goal comes out in its month for what is left of it: its price, less
+    # what was spent under its tag (expenses − refunds), less the one-offs
+    # still planned under that tag (they come out on their lines).
+    last = fc['months'][-1]['month']
+    monthly_lines = {lid for (lid,) in db.execute("SELECT id FROM budgets WHERE archived=0 AND kind='spending' AND fund=0")}
+    for gid, target, tag, tdate, fl in db.execute("SELECT id, target, tag, target_date, funding_line_id FROM goals WHERE status='active' AND target_date<>''"):
+        if tdate[:7] > last or fl in monthly_lines:
+            continue
+        spent = 0
+        if tag:
+            for kind, amt in db.execute("SELECT kind, amount FROM transactions WHERE tags LIKE ?", (f'%,{tag},%',)):
+                spent += amt if kind == 'expense' else (-amt if kind == 'income' else 0)
+            planned = db.execute("""SELECT COALESCE(SUM(p.amount),0) FROM planned_items p JOIN budgets b ON b.id=p.line_id
+                WHERE b.archived=0 AND p.status='planned' AND p.date>=? AND (','||p.tags||',') LIKE ?""", (cur, f'%,{tag},%')).fetchone()[0]
+        else:
+            planned = 0
+        want = (target - spent - planned) / 100
+        got = sum(x['amount'] for m in fc['months'] for x in (m.get('dated') or []) if x['kind'] == 'goal' and x.get('id') == gid)
+        if want > 0:
+            eq(f"Plan forecast goal {gid} = price − spent − planned under its tag", want, got, 0.05)
 pl = api(f'/plan?month={cur}')
 eq('Forecast this month: income still to come', max(0, pl['income_base'] - pl['income_actual']), fc['months'][0]['income'], 0.05)
 p = ov['plan']

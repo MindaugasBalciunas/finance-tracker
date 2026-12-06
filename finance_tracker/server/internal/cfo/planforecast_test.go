@@ -149,12 +149,13 @@ func TestPlanForecastFollowsTheBudgetLines(t *testing.T) {
 	if !hasTax(month(t, f, "2027-04")) || hasTax(month(t, f, "2027-05")) {
 		t.Errorf("income tax not in April: apr %+v may %+v", month(t, f, "2027-04").Dated, month(t, f, "2027-05").Dated)
 	}
-	for _, m := range f.Months {
-		for _, it := range m.Dated {
-			if it.Kind == "goal" {
-				t.Errorf("linked goal added in %s: %+v", m.Month, it)
-			}
-		}
+	// Travel puts €650 aside but spends nothing it hasn't planned: the trip
+	// is the goal, out in March at what is left of it (€3,352 − €380).
+	if mar := month(t, f, "2027-03"); len(mar.Dated) != 1 || mar.Dated[0].Kind != "goal" || mar.Dated[0].Amount != E(2972) {
+		t.Errorf("march dated %+v", mar.Dated)
+	}
+	if feb := lineIn(month(t, f, "2027-02"), "Travel"); feb.Amount != 0 {
+		t.Errorf("travel's set-aside counted as spent: %+v", feb)
 	}
 	// Every month adds up.
 	for _, m := range f.Months {
@@ -250,8 +251,10 @@ func TestPlanForecastUsesUsageAndTheMedianOfUncoveredSpending(t *testing.T) {
 	if s := lineIn(jan, "Subscriptions"); s.Amount != E(48) {
 		t.Errorf("subscriptions %+v", s)
 	}
-	if g := lineIn(jan, "Gifts"); g.Amount != E(80) {
-		t.Errorf("a fund line is taken in full: %+v", g)
+	// A fund spends its usual unplanned month: €10 in six of twelve
+	// months is a €5 median, not the €80 it puts aside.
+	if g := lineIn(jan, "Gifts"); g.Amount != E(5) || g.Source != "fund: usual unplanned €5" {
+		t.Errorf("fund line %+v", g)
 	}
 	// Six months of €30 and six with nothing: the median month is €15.
 	var p cfo.ForecastLine
@@ -263,7 +266,7 @@ func TestPlanForecastUsesUsageAndTheMedianOfUncoveredSpending(t *testing.T) {
 	if p.Amount != E(15) || jan.Other != E(15) || p.Name == "other" || p.Name == "" {
 		t.Errorf("other %+v other %v", p, jan.Other)
 	}
-	if jan.Spending != E(60+48+80) {
+	if jan.Spending != E(60+48+5) {
 		t.Errorf("spending %v", jan.Spending)
 	}
 	full, _ := cfo.PlanForecast(d, now, 3, nil, cfo.PlanOptions{NoUsage: true})
@@ -445,8 +448,9 @@ func TestLinkedGoalsFollowTheirLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The fund puts money aside, the trip spends it: Ski in March in full.
 	mar := month(t, f, "2027-03")
-	if len(mar.Dated) != 1 || mar.Dated[0].Kind != "fund" || mar.Dated[0].Amount != E(1000) {
+	if len(mar.Dated) != 1 || mar.Dated[0].Kind != "goal" || mar.Dated[0].Amount != E(2000) {
 		t.Errorf("march dated %+v", mar.Dated)
 	}
 
@@ -535,11 +539,11 @@ func TestPlannedOneOffsInTheForecastAndCalendar(t *testing.T) {
 	if feb := lineIn(month(t, f, "2027-02"), "Dating"); feb.Amount != E(250) {
 		t.Errorf("february dating %+v", feb)
 	}
-	regular := E(650) - E(1526)/12
-	if jan := lineIn(month(t, f, "2027-01"), "Travel"); jan.Amount != regular+E(1526) {
-		t.Errorf("january travel %+v, want %v", jan, regular+E(1526))
+	// A fund with no history spends only what is planned on it.
+	if jan := lineIn(month(t, f, "2027-01"), "Travel"); jan.Amount != E(1526) {
+		t.Errorf("january travel %+v", jan)
 	}
-	if feb := lineIn(month(t, f, "2027-02"), "Travel"); feb.Amount != regular {
+	if feb := lineIn(month(t, f, "2027-02"), "Travel"); feb.Amount != 0 {
 		t.Errorf("february travel %+v", feb)
 	}
 	cal, err := cfo.CashFlowCalendar(d, now, 60)
@@ -635,5 +639,152 @@ func TestPlanForecastFollowsTheSeason(t *testing.T) {
 		if l.ID == u.ID && (l.Budgeted != E(400) || l.Amount != E(200) || l.AmountSource != "season × 2.00") {
 			t.Errorf("february line budgeted %v amount %v source %q", l.Budgeted, l.Amount, l.AmountSource)
 		}
+	}
+}
+
+// The bugs found on production data (2026-12-06): a goal whose trip is
+// planned as one-offs on the lines isn't added again (K2); a fund's
+// set-aside isn't spending, its planned one-offs and usual unplanned month
+// are (K3); a seasonal line gets no usage factor from another season (K4);
+// a planned income tax payment replaces the automatic estimate (K5).
+func TestProductionForecastBugs(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	st := plan.LoadSettings(d)
+	st.IncomeMode, st.GrossSalary = "gross", E(8400)
+	plan.SaveSettings(d, st)
+	Bal(t, d, "swed", "2026-12-06", 9000)
+	Tx(t, d, ledger.Tx{Date: "2026-06-30", Amount: E(600), Category: "investment_income", AccountID: "swed"}) // some tax due
+	travel := planLine(t, d, plan.Budget{Name: "Travel", Kind: "spending", Categories: []string{"travel"}, Fund: true, StartMonth: "2026-11", Amount: E(650)})
+	leisure := planLine(t, d, plan.Budget{Name: "Leisure", Kind: "spending", Categories: []string{"leisure", "shopping"}, Amount: E(180)})
+	fees := planLine(t, d, plan.Budget{Name: "Finance & fees", Kind: "spending", Categories: []string{"finance"}, Fund: true, StartMonth: "2026-11", Amount: E(50)})
+	season := [12]float64{1.4, 1.76, 1.84, 1, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6, 0.8, 1.6}
+	util := planLine(t, d, plan.Budget{Name: "Utilities", Kind: "spending", Categories: []string{"utilities"}, Amount: E(230), Season: &season})
+	for _, m := range []string{"2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"} {
+		Tx(t, d, ledger.Tx{Date: m + "-05", Amount: E(70), Category: "utilities", AccountID: "swed"}) // summer-ish, well under its limit
+	}
+	for _, p := range []plan.PlannedItem{
+		{LineID: travel.ID, Date: "2027-01-23", Amount: E(1526), Label: "Novaturas", Tags: []string{"trip:italy"}},
+		{LineID: travel.ID, Date: "2027-03-06", Amount: E(470), Label: "Rental", Tags: []string{"trip:italy"}},
+		{LineID: leisure.ID, Date: "2027-01", Amount: E(186), Label: "Ski clothes", Tags: []string{"trip:italy"}},
+		{LineID: fees.ID, Date: "2027-04-25", Amount: E(1412), Label: "GPM primoka", Category: "finance.taxes"},
+	} {
+		if err := plan.SavePlanned(d, &p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trip := goals.Goal{Name: "Italy skiing", Target: E(2500), TargetDate: "2027-03-06", Tag: "trip:italy", Status: "active"}
+	goals.Save(d, &trip)
+
+	f, err := cfo.PlanForecast(d, now, 6, nil, cfo.PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// K2: €2,500 − €2,182 planned under its tag = €318 still to come.
+	var goal *cfo.ForecastItem
+	for _, it := range month(t, f, "2027-03").Dated {
+		if it.Kind == "goal" {
+			it := it
+			goal = &it
+		}
+	}
+	if goal == nil || goal.Amount != E(318) {
+		t.Errorf("K2 goal %+v", goal)
+	}
+	// K3: Travel spends Novaturas in January and nothing in February.
+	if jan, feb := lineIn(month(t, f, "2027-01"), "Travel"), lineIn(month(t, f, "2027-02"), "Travel"); jan.Amount != E(1526) || feb.Amount != 0 {
+		t.Errorf("K3 travel jan %+v feb %+v", jan, feb)
+	}
+	// K4: February's utilities at the season, no summer usage factor.
+	if feb := lineIn(month(t, f, "2027-02"), "Utilities"); feb.Amount != money.FromFloat(230*util.Season[1]) {
+		t.Errorf("K4 utilities feb %+v", feb)
+	}
+	// K5: one €1,412 in April, the planned one; no automatic estimate.
+	for _, m := range f.Months {
+		for _, it := range m.Dated {
+			if it.Kind == "tax" {
+				t.Errorf("K5 automatic tax in %s: %+v", m.Month, it)
+			}
+		}
+	}
+	if apr := lineIn(month(t, f, "2027-04"), "Finance & fees"); apr.Amount != E(1412) {
+		t.Errorf("K5 april fees %+v", apr)
+	}
+}
+
+// Review of the 3.9.1 fixes: a one-off paid by an untagged payment still
+// counts against its goal; a fund that starts next month spends its usual
+// month from then; a goal linked to a monthly line isn't added on top; a
+// planned property tax leaves the income tax estimate in; trip spending
+// this month doesn't use up a fund's unpaid one-off.
+func TestForecastFixesHoldInTheirEdgeCases(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	st := plan.LoadSettings(d)
+	st.IncomeMode, st.GrossSalary = "gross", E(8400)
+	plan.SaveSettings(d, st)
+	Bal(t, d, "swed", "2026-12-06", 9000)
+	Tx(t, d, ledger.Tx{Date: "2026-06-30", Amount: E(600), Category: "investment_income", AccountID: "swed"})
+	travel := planLine(t, d, plan.Budget{Name: "Travel", Kind: "spending", Categories: []string{"travel"}, Fund: true, StartMonth: "2026-11", Amount: E(650)})
+	planLine(t, d, plan.Budget{Name: "Car", Kind: "spending", Categories: []string{"transport"}, Fund: true, StartMonth: "2027-01", Amount: E(160)})
+	home := planLine(t, d, plan.Budget{Name: "Home", Kind: "spending", Categories: []string{"housing"}, Amount: E(300)})
+	fees := planLine(t, d, plan.Budget{Name: "Fees", Kind: "spending", Categories: []string{"finance"}, Amount: E(50)})
+	for _, m := range []string{"2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"} {
+		Tx(t, d, ledger.Tx{Date: m + "-08", Amount: E(120), Category: "transport", AccountID: "swed"})
+	}
+	// Paid by a payment the bank names Novaturas, without the trip tag.
+	nov := plan.PlannedItem{LineID: travel.ID, Date: "2026-12-01", Amount: E(500), Label: "Deposit", Tags: []string{"trip:italy"}, Merchant: "Novaturas"}
+	plan.SavePlanned(d, &nov)
+	paid := Tx(t, d, ledger.Tx{Date: "2026-12-01", Amount: E(500), Category: "travel", Merchant: "Novaturas", AccountID: "swed"})
+	if _, err := plan.Match(d, nov.ID, []int64{paid.ID}); err != nil {
+		t.Fatal(err)
+	}
+	// This month: €300 unpaid on Travel, €200 of trip spending already done.
+	plan.SavePlanned(d, &plan.PlannedItem{LineID: travel.ID, Date: "2026-12-20", Amount: E(300), Label: "Flights", Tags: []string{"trip:italy"}})
+	Tx(t, d, ledger.Tx{Date: "2026-12-03", Amount: E(200), Category: "travel", Tags: []string{"trip:italy"}, AccountID: "swed"})
+	plan.SavePlanned(d, &plan.PlannedItem{LineID: fees.ID, Date: "2027-03-15", Amount: E(120), Label: "Property tax", Category: "finance.taxes"})
+	trip := goals.Goal{Name: "Italy", Target: E(1500), TargetDate: "2027-03-06", Tag: "trip:italy", Status: "active"}
+	sofa := goals.Goal{Name: "Sofa", Target: E(1500), TargetDate: "2027-04-01", Status: "active", FundingLineID: home.ID}
+	goals.Save(d, &trip)
+	if err := goals.Save(d, &sofa); err != nil {
+		t.Fatal(err)
+	}
+	f, err := cfo.PlanForecast(d, now, 6, nil, cfo.PlanOptions{NoUsage: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Italy: €1,500 − €200 spent under the tag − €500 deposit (untagged
+	// payment) − €300 flights still planned = €500.
+	var italy, sofaItem, tax money.Cents
+	for _, m := range f.Months {
+		for _, it := range m.Dated {
+			switch {
+			case it.Label == "Italy":
+				italy = it.Amount
+			case it.Label == "Sofa":
+				sofaItem = it.Amount
+			case it.Kind == "tax":
+				tax = it.Amount
+			}
+		}
+	}
+	if italy != E(500) {
+		t.Errorf("italy %v", italy)
+	}
+	if sofaItem != 0 {
+		t.Errorf("a goal on a monthly line added on top: %v", sofaItem)
+	}
+	if tax <= 0 {
+		t.Error("a planned property tax dropped the income tax estimate")
+	}
+	// Car becomes a fund in January: from then it spends its usual month —
+	// €120 in six of the last twelve months is a €60 median.
+	if jan := lineIn(month(t, f, "2027-01"), "Car"); jan.Amount != E(60) {
+		t.Errorf("car in january %+v", jan)
+	}
+	// December's Travel: the €300 flights still to pay, whatever the trip
+	// spending so far (usual unplanned is €0).
+	if dec := lineIn(f.Months[0], "Travel"); dec.Amount != E(300) {
+		t.Errorf("december travel %+v", dec)
 	}
 }
