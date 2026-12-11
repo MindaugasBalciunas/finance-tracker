@@ -249,7 +249,7 @@ export function IBKRConnection() {
           {st?.lapsed && <div className="rounded-lg bg-warn/10 px-3 py-2 text-xs text-warn">IBKR ended the sign-in — it asks again every 7 days{st.last_sync && <> (last synced {ago(st.last_sync)})</>}. Connect again below; your trades, balances and settings stay.</div>}
           <div className="text-ink2">Keep the IBKR account value up to date, check positions against your trades, and add IBKR trades in one tap. Ask CFO can also read the account live.</div>
           <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted">
-            <li>Read-only: the app asks IBKR only for <code>mcp.read</code> and calls read tools only — it cannot trade or change anything.</li>
+            <li>Read-only use: the app asks IBKR only for <code>mcp.read</code>. IBKR may grant more (it now adds <code>mcp.write</code> and <code>mcp.orders.stage</code>); the app keeps that sign-in but calls read tools only, so it never trades or changes anything.</li>
             <li>You sign in on IBKR's own page; your IBKR password never reaches this app.</li>
             <li>Revoke any time here, or in IBKR Client Portal → Settings → Manage Third-Party Consents.</li>
             <li>Open the app at its own web address (not inside Home Assistant) to connect — IBKR returns you there.</li>

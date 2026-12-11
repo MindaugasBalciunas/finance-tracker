@@ -3,7 +3,8 @@
 //
 // Sign-in is IBKR's standard OAuth for MCP clients: the app registers itself
 // (dynamic client registration, public client, PKCE), asks only for the
-// "mcp.read" scope, and keeps the refresh token as a secret setting (left
+// "mcp.read" scope (IBKR now grants more with it, which the app keeps but
+// never uses — only ReadTools are ever called), and keeps the refresh token as a secret setting (left
 // out of backups without secrets). Access can be revoked here or in IBKR
 // Client Portal → Settings → Manage Third-Party Consents.
 //
@@ -243,37 +244,14 @@ type tokenResponse struct {
 	Scope        string `json:"scope"`
 }
 
-// readOnly reports whether a granted scope stays within read-only access.
-// An empty scope means the server didn't say: the request was mcp.read.
-func readOnly(scope string) bool {
-	for _, sc := range strings.Fields(scope) {
-		if sc != Scope {
-			return false
-		}
-	}
-	return true
-}
-
-// ErrTooMuch: IBKR granted more than read-only access. The error names what
-// it granted: on 11 Dec a reconnect was refused with no clue whether a
-// trading permission had been ticked on IBKR's page or IBKR had started
-// sending an extra, harmless scope.
-var ErrTooMuch = errors.New("IBKR granted more than read-only access — the app refused it and revoked the sign-in")
-
-// tooMuch is ErrTooMuch naming the scopes IBKR granted beyond read-only.
-func tooMuch(scope string) error {
-	var extra []string
-	for _, sc := range strings.Fields(scope) {
-		if sc != Scope {
-			extra = append(extra, sc)
-		}
-	}
-	named := strings.Join(extra, ", ")
-	if len(named) > 200 { // IBKR's text, shown as is: keep it short
-		named = named[:200] + "…"
-	}
-	return fmt.Errorf("%w (it granted %s besides %s) — connect again and allow read access only", ErrTooMuch, named, Scope)
-}
+// The app keeps whatever sign-in IBKR grants. It asks only for mcp.read,
+// but since December 2026 IBKR grants its whole set whatever the app asks
+// for ("mcp.read mcp.write mcp.orders.stage"), and the earlier refusal of
+// anything wider left IBKR disconnected. On 11 Dec 2026 the owner chose to
+// keep the sign-in, order permissions included. What the app does with it
+// doesn't change: both call paths run only ReadTools and refuse any other
+// tool, so the app never places, stages or changes anything. The granted
+// scope is kept and shown (Status.Scope).
 
 func (s *Service) keep(st *State, t tokenResponse) {
 	st.AccessToken = t.AccessToken
@@ -320,17 +298,6 @@ func (s *Service) Callback(ctx context.Context, code, state string) error {
 	if t.AccessToken == "" {
 		s.save(st)
 		return errors.New("IBKR returned no access token")
-	}
-	if !readOnly(t.Scope) { // never keep a token that could trade
-		for _, tok := range []string{t.RefreshToken, t.AccessToken} {
-			if tok != "" {
-				s.postForm(ctx, s.AuthBase+"/oauth2/api/v1/token/revoke", url.Values{"token": {tok}, "client_id": {st.ClientID}}, nil)
-			}
-		}
-		err := tooMuch(t.Scope)
-		st.LastError = err.Error()
-		s.save(st)
-		return err
 	}
 	s.keep(&st, t)
 	st.ConnectedAt, st.LastError, st.Lapsed = s.Now().UTC().Format(time.RFC3339), "", false
@@ -381,13 +348,6 @@ func (s *Service) accessToken(ctx context.Context) (string, error) {
 		st.LastError = "sign-in refresh failed — connect again"
 		s.save(st)
 		return "", fmt.Errorf("the IBKR sign-in could not be renewed (%v) — connect again", err)
-	}
-	if !readOnly(t.Scope) {
-		s.postForm(ctx, s.AuthBase+"/oauth2/api/v1/token/revoke", url.Values{"token": {t.AccessToken}, "client_id": {st.ClientID}}, nil)
-		err := tooMuch(t.Scope)
-		st.AccessToken, st.RefreshToken, st.LastError = "", "", err.Error()
-		s.save(st)
-		return "", err
 	}
 	s.keep(&st, t)
 	if err := s.save(st); err != nil {

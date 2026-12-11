@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -279,44 +278,43 @@ func TestIBKRReadOnlyConnectionAndSync(t *testing.T) {
 	}
 }
 
-// A token with more than read access is revoked and never kept.
-func TestIBKRRefusesBroaderScope(t *testing.T) {
-	d := DB(t)
-	var revoked []string
-	mux := http.NewServeMux()
-	var challenge string
-	mux.HandleFunc("/oauth2/register", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]string{"client_id": "cid"})
-	})
-	mux.HandleFunc("/oauth2/api/v1/token", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(map[string]any{"access_token": "at", "refresh_token": "rt", "expires_in": 3600, "scope": "mcp.read mcp.orders.submit"})
-	})
-	mux.HandleFunc("/oauth2/api/v1/token/revoke", func(w http.ResponseWriter, r *http.Request) {
-		r.ParseForm()
-		revoked = append(revoked, r.Form.Get("token"))
-	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	s := ibkr.New(d)
-	s.AuthBase, s.MCPURL = srv.URL, srv.URL+"/mcp"
-	u, err := s.Connect(context.Background(), "https://finance.example/")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pu, _ := url.Parse(u)
-	challenge = pu.Query().Get("state")
-	err = s.Callback(context.Background(), "code", challenge)
-	if !errors.Is(err, ibkr.ErrTooMuch) {
-		t.Fatalf("broader scope accepted: %v", err)
-	}
-	// The error, and the status the settings page shows, name what IBKR
-	// granted beyond read-only — and only that.
-	st := s.Status()
-	if !strings.Contains(err.Error(), "mcp.orders.submit besides mcp.read") || st.LastError != err.Error() {
-		t.Errorf("error %q, last error %q: want the extra scope named", err, st.LastError)
-	}
-	if st.Connected || len(revoked) != 2 {
-		t.Fatalf("kept or not revoked: %+v %v", st, revoked)
+// Since December 2026 IBKR grants "mcp.read mcp.write mcp.orders.stage"
+// whatever the app asks for, and the owner chose to keep the sign-in, order
+// permissions included. Whatever IBKR grants, the token is kept, nothing is
+// revoked, the granted scope is shown — and the app still runs read tools
+// only: a tool that would stage an order is refused.
+func TestIBKRKeepsTheSignInButRunsReadToolsOnly(t *testing.T) {
+	for _, scope := range []string{"mcp.read", "mcp.read mcp.write mcp.orders.stage", "mcp.read mcp.write mcp.orders.stage mcp.orders.submit"} {
+		d := DB(t)
+		var revoked []string
+		mux := http.NewServeMux()
+		mux.HandleFunc("/oauth2/register", func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(map[string]string{"client_id": "cid"})
+		})
+		mux.HandleFunc("/oauth2/api/v1/token", func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(map[string]any{"access_token": "at", "refresh_token": "rt", "expires_in": 3600, "scope": scope})
+		})
+		mux.HandleFunc("/oauth2/api/v1/token/revoke", func(w http.ResponseWriter, r *http.Request) {
+			r.ParseForm()
+			revoked = append(revoked, r.Form.Get("token"))
+		})
+		srv := httptest.NewServer(mux)
+		s := ibkr.New(d)
+		s.AuthBase, s.MCPURL = srv.URL, srv.URL+"/mcp"
+		u, err := s.Connect(context.Background(), "https://finance.example/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pu, _ := url.Parse(u)
+		err = s.Callback(context.Background(), "code", pu.Query().Get("state"))
+		st := s.Status()
+		if err != nil || !st.Connected || len(revoked) != 0 || st.Scope != scope {
+			t.Errorf("%q: err %v, connected %v, scope %q, revoked %v — want kept", scope, err, st.Connected, st.Scope, revoked)
+		}
+		if _, err := s.Live(context.Background(), "create_order_instruction", nil); err != ibkr.ErrToolRefused {
+			t.Errorf("%q: a tool that stages orders ran: %v", scope, err)
+		}
+		srv.Close()
 	}
 }
 

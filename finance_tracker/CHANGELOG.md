@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.11.2 — IBKR connects again
+
+### Settings → Banks → Interactive Brokers
+- **IBKR's wider sign-in is accepted.** Since December IBKR grants `mcp.write` and `mcp.orders.stage` along with read access, whatever the app asks for, so every reconnect was refused ("it granted mcp.orders.stage, mcp.write"). The app now keeps whatever sign-in IBKR grants, order permissions included, and shows the granted permissions. What it does with it is unchanged: it calls IBKR's read tools only and refuses any other tool, so it never places, stages or changes anything.
+
+**After updating:** connect IBKR again (Settings → Banks), from the app's own address rather than inside Home Assistant.
+
 ## 3.11.1 — The IBKR error says what IBKR granted
 
 ### Settings → Banks → Interactive Brokers
