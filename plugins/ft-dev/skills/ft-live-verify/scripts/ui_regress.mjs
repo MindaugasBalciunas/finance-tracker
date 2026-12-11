@@ -17,7 +17,11 @@ const ROUTES = ['', 'ledger', 'ledger/inbox', 'ledger/tidy', 'plan', 'plan/cash'
 // Pages that share a tab show this row of views.
 const SUBNAV = { 'insights/spending': 3, 'insights/merchants': 3, 'insights/optional': 3, 'insights/trends': 2, 'insights/drift': 2, 'plan/wishlist': 2, 'plan/trips': 2, 'insights/review': 3, 'insights/cashflow': 3, 'ledger/inbox': 3 }
 const get = async (p) => (await fetch(apiBase + p)).json()
-const eur = (v) => (v < 0 ? '-' : '') + '€' + Math.round(Math.abs(v)).toLocaleString('en-US')
+// As the app's eur(): exact cents under €1,000 (€351.50), whole euros above.
+const hasCents = (v) => Math.abs(Math.round(v * 100) - Math.round(v) * 100) > 0
+const eur = (v) => (v < 0 ? '-' : '') + '€' + (Math.abs(v) < 1000 && hasCents(v)
+  ? Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  : Math.round(Math.abs(v)).toLocaleString('en-US'))
 
 const fails = []
 const ux = []

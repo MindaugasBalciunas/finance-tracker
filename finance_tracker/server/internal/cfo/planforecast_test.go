@@ -3,6 +3,7 @@ package cfo_test
 import (
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -240,7 +241,9 @@ func TestPlanForecastUsesUsageAndTheMedianOfUncoveredSpending(t *testing.T) {
 		Tx(t, d, ledger.Tx{Date: m + "-06", Amount: E(30), Category: "other", AccountID: "swed"})
 	}
 	Tx(t, d, ledger.Tx{Date: "2026-09-10", Amount: E(900), Category: "other", AccountID: "swed"}) // a vet bill: left out
-	f, err := cfo.PlanForecast(d, now, 3, nil, cfo.PlanOptions{})
+	// The lines alone here: the plan's usual miss (the vet bill) is
+	// TestPlanForecastAddsThePlansUsualMiss's.
+	f, err := cfo.PlanForecast(d, now, 3, nil, cfo.PlanOptions{NoExtras: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +272,7 @@ func TestPlanForecastUsesUsageAndTheMedianOfUncoveredSpending(t *testing.T) {
 	if jan.Spending != E(60+48+5) {
 		t.Errorf("spending %v", jan.Spending)
 	}
-	full, _ := cfo.PlanForecast(d, now, 3, nil, cfo.PlanOptions{NoUsage: true})
+	full, _ := cfo.PlanForecast(d, now, 3, nil, cfo.PlanOptions{NoUsage: true, NoExtras: true})
 	if h := lineIn(month(t, full, "2027-01"), "Health"); h.Amount != E(100) {
 		t.Errorf("usage off: %+v", h)
 	}
@@ -786,5 +789,84 @@ func TestForecastFixesHoldInTheirEdgeCases(t *testing.T) {
 	// spending so far (usual unplanned is €0).
 	if dec := lineIn(f.Months[0], "Travel"); dec.Amount != E(300) {
 		t.Errorf("december travel %+v", dec)
+	}
+}
+
+// A year of €400 food a month against a €300 food line, plus a €600 trip in
+// two of the months that no line planned: the plan misses by €100 + €100
+// (€1,200 ÷ 12) a month. The forecast adds half of that miss (backtested:
+// the full miss over-corrects) as its own line, with where it comes from — and
+// a plan that real months stay inside gets nothing added. Fixed lines and
+// income tax never count toward the miss.
+func TestPlanForecastAddsThePlansUsualMiss(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	planLine(t, d, plan.Budget{Name: "Food", Kind: "spending", Categories: []string{"food"}, Amount: E(300)})
+	planLine(t, d, plan.Budget{Name: "Alimony", Kind: "fixed", Categories: []string{"kids.alimony"}, Amount: E(1000)})
+	for m := 1; m <= 12; m++ {
+		ym := now.AddDate(0, -m, 0).Format("2006-01")
+		Tx(t, d, ledger.Tx{Date: ym + "-05", Amount: E(400), Category: "food.groceries", AccountID: "swed"})
+		Tx(t, d, ledger.Tx{Date: ym + "-17", Amount: E(1000), Category: "kids.alimony", AccountID: "swed"})
+	}
+	Tx(t, d, ledger.Tx{Date: "2026-05-20", Amount: E(600), Category: "travel.flights", AccountID: "swed"})
+	Tx(t, d, ledger.Tx{Date: "2026-09-20", Amount: E(600), Category: "travel.flights", AccountID: "swed"})
+	Tx(t, d, ledger.Tx{Date: "2026-04-28", Amount: E(1500), Category: "finance.taxes", AccountID: "swed"})
+	f, err := cfo.PlanForecast(d, now, 3, nil, cfo.PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jan := month(t, f, "2027-01")
+	x := lineIn(jan, "Unplanned extras")
+	// Food's usage is 1.0 (it overspends), travel has no line: its median
+	// month is €0, so the trips are all miss.
+	if x.Amount != E(100) || x.Kind != "other" || !strings.Contains(x.Source, "€200") {
+		t.Errorf("extras %+v, want €100 a month (half of €200)", x)
+	}
+	if jan.Other != x.Amount {
+		t.Errorf("other %v, want just the extras %v (travel's median month is €0)", jan.Other, x.Amount)
+	}
+	without, _ := cfo.PlanForecast(d, now, 3, nil, cfo.PlanOptions{NoExtras: true})
+	if month(t, without, "2027-01").End <= jan.End {
+		t.Errorf("cash with the miss %v, without %v: the miss must lower it", jan.End, month(t, without, "2027-01").End)
+	}
+
+	// A plan real months stay inside: nothing is added.
+	d2 := DB(t)
+	planLine(t, d2, plan.Budget{Name: "Food", Kind: "spending", Categories: []string{"food"}, Amount: E(500)})
+	for m := 1; m <= 12; m++ {
+		Tx(t, d2, ledger.Tx{Date: now.AddDate(0, -m, 0).Format("2006-01") + "-05", Amount: E(400), Category: "food.groceries", AccountID: "swed"})
+	}
+	f2, _ := cfo.PlanForecast(d2, now, 3, nil, cfo.PlanOptions{})
+	if x := lineIn(month(t, f2, "2027-01"), "Unplanned extras"); x.Amount != 0 {
+		t.Errorf("a plan with room got extras %+v", x)
+	}
+}
+
+// A €600 yearly insurance no line covers is dated in its own month by the
+// forecast. It must not also count toward the plan's usual miss, or it
+// would come out twice: once in June and €25 more in every month.
+func TestPlanForecastDoesNotCountADatedYearlyBillAsMiss(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	planLine(t, d, plan.Budget{Name: "Food", Kind: "spending", Categories: []string{"food"}, Amount: E(500)})
+	for m := 1; m <= 24; m++ {
+		Tx(t, d, ledger.Tx{Date: now.AddDate(0, -m, 0).Format("2006-01") + "-05", Amount: E(400), Category: "food.groceries", AccountID: "swed"})
+	}
+	for _, day := range []string{"2024-06-14", "2025-06-14", "2026-06-14"} {
+		Tx(t, d, ledger.Tx{Date: day, Amount: E(600), Category: "transport.car_fees", AccountID: "swed", Merchant: "If Insurance"})
+	}
+	f, err := cfo.PlanForecast(d, now, 7, nil, cfo.PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dated := false
+	for _, it := range month(t, f, "2027-06").Dated {
+		dated = dated || it.Amount == E(600)
+	}
+	if !dated {
+		t.Fatalf("the insurance isn't dated in June: %+v", month(t, f, "2027-06").Dated)
+	}
+	if x := lineIn(month(t, f, "2027-01"), "Unplanned extras"); x.Amount != 0 {
+		t.Errorf("the dated yearly bill counted as miss too: %+v", x)
 	}
 }

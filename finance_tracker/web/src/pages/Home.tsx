@@ -257,6 +257,8 @@ function TodayCard({ o, cal }: { o: Overview; cal?: CashCalendar }) {
     ? shortPay > 0
       ? { tone: 'warn', text: <>The month is {eur(-p.safe_to_spend)} over because this month's pay was {eur(shortPay)} short. At your usual pay you'd have {eur(shortPay + p.safe_to_spend)} left.</> }
       : { tone: 'bad', text: <>The month is {eur(-p.safe_to_spend)} over budget.</> }
+    : p.projected_left < 0 && (p.projected_left_before_funds ?? -1) >= 0
+      ? { tone: 'warn', text: <>{eur(p.safe_to_spend)} left. Spending fits the month, but at this pace {eur(p.funds_shortfall ?? 0)} of the fund set-asides won't happen.</> }
     : p.projected_left < 0
       ? { tone: 'warn', text: <>{eur(p.safe_to_spend)} left, but heading for {eur(-p.projected_left)} over by month end.</> }
       : { tone: 'good', text: <>On track: {eur(p.safe_to_spend)} left, about {eur(p.per_day_left)} a day.</> }
@@ -462,6 +464,7 @@ function Verdict({ p }: { p: Overview['plan'] }) {
   const tone = left < 0 ? (shortPay > 0 ? 'text-warn' : 'text-bad') : p.projected_left < 0 ? 'text-warn' : 'text-good'
   const headline = left < 0 && shortPay > 0 ? <>Short pay: <b className="tnum">{eur(shortPay)}</b> less this month. At usual pay, <b className="tnum">{eur(shortPay + left)}</b> left</>
     : left < 0 ? <>Already <b className="tnum">{eur(-left)}</b> over this month</>
+    : p.projected_left < 0 && (p.projected_left_before_funds ?? -1) >= 0 ? <>Spending fits, but <b className="tnum">{eur(p.funds_shortfall ?? 0)}</b> of fund set-asides won't happen</>
     : p.projected_left < 0 ? <>Heading for <b className="tnum">{eur(-p.projected_left)}</b> over by month end</>
     : <>On track — about <b className="tnum">{eur(p.projected_left)}</b> left at month end</>
   const funds = p.funds_over ?? []

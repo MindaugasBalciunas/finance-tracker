@@ -10,6 +10,7 @@ import (
 
 	"ft/internal/insights"
 	"ft/internal/ledger"
+	"ft/internal/merchant"
 	"ft/internal/money"
 	"ft/internal/plan"
 	"ft/internal/wealth"
@@ -44,6 +45,8 @@ type PlanOptions struct {
 	// NoUsage takes every spending line at its full limit (for checking the
 	// plan against a hand-made sheet that does the same).
 	NoUsage bool
+	// NoExtras leaves out the unplanned extras (the plan's usual miss).
+	NoExtras bool
 }
 
 const (
@@ -210,6 +213,10 @@ func PlanForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario, o PlanOpt
 	}
 	scOn := func(m string) bool { return sc != nil && (sc.From == "" || m >= sc.From) }
 
+	// The plan's usual miss, added to every month once it is known (below):
+	// while it is worked out, month() runs without it.
+	var extras ForecastLine
+
 	// One month of the plan, in full. The first month takes off what is
 	// already done of it below.
 	month := func(m string) ForecastMonth {
@@ -266,6 +273,10 @@ func PlanForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario, o PlanOpt
 			fm.Lines = append(fm.Lines, c)
 		}
 		fm.Other = otherTotal
+		if extras.Amount > 0 {
+			fm.Lines = append(fm.Lines, extras)
+			fm.Other += extras.Amount
+		}
 		if scOn(m) {
 			if sc.Gross > 0 {
 				fm.Income = plan.LTNetSalary(sc.Gross, settings.MonthlyDeductions)
@@ -276,6 +287,20 @@ func PlanForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario, o PlanOpt
 		}
 		fm.Dated = dated[m]
 		return fm
+	}
+
+	if !o.NoExtras {
+		// Yearly and quarterly bills the forecast dates on their own (no line
+		// covers them) are left out of the miss, or they'd count twice.
+		datedBills := map[string]bool{}
+		for _, items := range dated {
+			for _, it := range items {
+				if f := merchant.Fold(it.Label); f != "" && (it.Kind == "bill" || it.Kind == "yearly") {
+					datedBills[f] = true
+				}
+			}
+		}
+		extras = unplannedExtras(txs, active, datedBills, now, month)
 	}
 
 	cash := f.Cash

@@ -141,6 +141,23 @@ func CashFlowCalendar(d *sql.DB, now time.Time, days int) (*CashCalendar, error)
 			events[k] = append(events[k], CalEvent{Label: firstNonEmpty(r.Merchant, r.Note, r.Category), Kind: r.Kind, Amount: amt})
 		}
 	}
+	// Saving lines on their usual day (the ETF on the 1st): the monthly
+	// forecast takes them off, so the daily one must too.
+	if budgets, err := plan.List(d, false); err == nil {
+		for _, e := range savingEvents(budgets, txs, all, func(id string) string { return book.Accounts[id].Kind }, now, end.AddDate(0, 0, 1).Format("2006-01-02")) {
+			from, to := isCash(e.From), isCash(e.To)
+			var amt money.Cents
+			switch {
+			case from && !to:
+				amt = -e.Amount
+			case !from && to:
+				amt = e.Amount
+			default:
+				continue
+			}
+			events[e.Date] = append(events[e.Date], CalEvent{Label: e.Label, Kind: "transfer", Amount: amt})
+		}
+	}
 	// A salary paid in parts isn't on the recurring list: put the plan's
 	// income on each payday the salary rules give.
 	if !salaryKnown && f.Assumed.Income > 0 {

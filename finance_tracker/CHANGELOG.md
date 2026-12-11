@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.11.0 — The forecast counts what real months bring, and the ETF on its day
+
+### Plan → Cash, Home → emergency fund
+- **Saving lines leave cash on their day.** The ETF's €1,000 to IBKR is never on the recurring list (its amounts vary: €1,000, €2,000, €3,100), so the daily calendar didn't take it off. It now goes on its usual day (about the 3rd), this month only if it hasn't gone yet. On 11 Dec the calendar's low on 9 Jan was €8,538, above the €8,503 emergency target. It is now €7,580, below it, and the emergency fund's **spare** is €133, not €1,149: the rest is going to IBKR before payday. A line that already has a standing order (Artea) stays on that order. Money taken back out of a fund account doesn't count as the month's transfer.
+
+### Home → Left to spend
+- **Says when only the fund set-asides fall short.** "Heading for €1,102 over" read as overspending. December's spending fits the month: before the €1,290 of fund set-asides it ends about €188 up. Home now says "€352 left. Spending fits the month, but at this pace €1,102 of the fund set-asides won't happen." When the spending itself overruns the month, it still says "heading for … over".
+
+### Plan → Forecast
+- **Unplanned extras.** The forecast projects only what the lines say, and real months bring trips, repairs and dinners that no line planned. Backtested from six month-ends (May–Oct 2026), the plan came out about €713 a month short. A new line, **Unplanned extras**, adds half of what real months ran over the plan on average in the last 12 months. That is €446 a month today, and each month shows where it comes from. In the backtest it brought the six-month total miss from €3,020 to €659 and the next month's miss from €808 to €670. Income tax and yearly bills the forecast already dates aren't counted again. With it, cash stays under the emergency target from December, and the lowest point is about €4,080 in October 2027 (it showed €6,545 in April).
+
 ## 3.10.0 — A transfer to your own fund account counts as invested
 
 ### Bank sync

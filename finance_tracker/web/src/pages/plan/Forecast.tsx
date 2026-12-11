@@ -163,7 +163,7 @@ export function ForecastView() {
                 ['Fixed commitments', 'alimony, loan — with their steps', -b.assumed.fixed],
                 ['Saving & investing', 'the saving lines', -b.assumed.saving],
                 ['Spending lines', 'at what each usually uses of its limit', -(b.assumed.spending ?? 0)],
-                ...(b.assumed.other ? [['Not in a line', 'the usual month of the rest', -b.assumed.other]] : [])]
+                ...(b.assumed.other ? [['Not in a line', 'the usual rest, plus unplanned extras: half of what real months ran over the plan', -b.assumed.other]] : [])]
               : [['Income', b.assumed.gross ? `net of ${eur(b.assumed.gross)} gross` : 'the plan\'s income base', b.assumed.income],
                 ['Fixed commitments', 'alimony, loan', -b.assumed.fixed],
                 ['Saving & investing', 'leaves cash for investments', -b.assumed.saving],

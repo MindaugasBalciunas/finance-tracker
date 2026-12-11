@@ -89,6 +89,13 @@ type PlanPulse struct {
 	ExpectedDay   money.Cents `json:"expected_day"`          // expected rest ÷ days after today
 	ProjectedLeft money.Cents `json:"projected_left"`        // safe to spend − expected rest
 	RunOutDay     int         `json:"run_out_day,omitempty"` // first day the forecast passes the free money
+	// The same projection with the month's fund set-asides left in: what the
+	// month ends with if nothing goes into the funds. Projected left takes
+	// the set-asides off first, so when it is negative this says whether the
+	// spending itself overruns the income or only the set-asides can't all
+	// happen — on 11 Dec −€1,102 left was +€188 before €1,290 of set-asides.
+	ProjectedBeforeFunds money.Cents `json:"projected_left_before_funds"`
+	FundsShortfall       money.Cents `json:"funds_shortfall"` // set-asides that won't happen this month at this pace (0 … fund set-aside)
 	// FreePlanned is the month's free money as planned: income base −
 	// fixed − saving − fund set-asides.
 	FreePlanned money.Cents `json:"free_planned"`
@@ -684,6 +691,8 @@ func (p *PlanPulse) forecast(now time.Time, history bool) {
 		p.ExpectedDay = rest / money.Cents(dim-today)
 	}
 	p.ProjectedLeft = p.SafeToSpend - rest
+	p.ProjectedBeforeFunds = p.ProjectedLeft + p.FundSetAside
+	p.FundsShortfall = min(p.FundSetAside, max(0, -p.ProjectedLeft))
 }
 
 // addEvents dates what happens to the month's money: each fixed obligation

@@ -272,7 +272,8 @@ func buildCashPlan(d *sql.DB, txs []ledger.Tx, p *PlanPulse, fixedCats [][]strin
 		allCats = append(allCats, c...)
 	}
 	cp.DailyAccount = usualAccount(txs, now, func(t *ledger.Tx) bool { return t.Kind == "expense" && !within(t.Category, allCats) })
-	if rec, _, err := insights.RecurringAll(d, txs, now); err == nil {
+	rec, _, recErr := insights.RecurringAll(d, txs, now)
+	if recErr == nil {
 		for _, r := range rec {
 			if r.Next == "" || within(r.Category, allCats) {
 				continue
@@ -292,6 +293,19 @@ func buildCashPlan(d *sql.DB, txs []ledger.Tx, p *PlanPulse, fixedCats [][]strin
 					add(r.ToAccount, date, r.Merchant, "income", r.Amount)
 				}
 				date = nextOccurrence(r, date)
+			}
+		}
+	}
+	// …and the saving lines (the ETF on the 1st) on their usual day: they
+	// leave before payday as surely as a bill, so the emergency check counts
+	// them as committed. A move into a cash account adds there too.
+	if budgets, err := plan.List(d, false); err == nil && recErr == nil {
+		for _, e := range savingEvents(budgets, txs, rec, func(id string) string { return byID[id].Kind }, now, cp.Payday) {
+			if everyday(e.From) {
+				add(e.From, e.Date, transferLabel(e.Label, "to", byID[e.To].Name), "transfer", -e.Amount)
+			}
+			if everyday(e.To) {
+				add(e.To, e.Date, transferLabel(e.Label, "from", byID[e.From].Name), "transfer", e.Amount)
 			}
 		}
 	}
