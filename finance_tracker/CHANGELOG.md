@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.11.1 — The IBKR error says what IBKR granted
+
+### Settings → Banks → Interactive Brokers
+- **A refused sign-in names the permission.** The app accepts read-only access to IBKR and nothing more. On 11 Dec a reconnect was refused with only "IBKR granted more than read-only access", with no way to tell whether a trading permission was ticked on IBKR's page or IBKR had started sending something extra. The message now names what IBKR granted besides read access (for example "it granted mcp.orders.submit besides mcp.read"), and it stays on the connection as its last error. Anything beyond read-only is still refused and revoked.
+
+**After updating:** connect IBKR again. If the message names a trading permission, untick it on IBKR's consent page. If it names something else, send it over.
+
 ## 3.11.0 — The forecast counts what real months bring, and the ETF on its day
 
 ### Plan → Cash, Home → emergency fund

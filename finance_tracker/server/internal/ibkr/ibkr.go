@@ -254,7 +254,26 @@ func readOnly(scope string) bool {
 	return true
 }
 
-var errTooMuch = errors.New("IBKR granted more than read-only access — the app refused it and revoked the sign-in")
+// ErrTooMuch: IBKR granted more than read-only access. The error names what
+// it granted: on 11 Dec a reconnect was refused with no clue whether a
+// trading permission had been ticked on IBKR's page or IBKR had started
+// sending an extra, harmless scope.
+var ErrTooMuch = errors.New("IBKR granted more than read-only access — the app refused it and revoked the sign-in")
+
+// tooMuch is ErrTooMuch naming the scopes IBKR granted beyond read-only.
+func tooMuch(scope string) error {
+	var extra []string
+	for _, sc := range strings.Fields(scope) {
+		if sc != Scope {
+			extra = append(extra, sc)
+		}
+	}
+	named := strings.Join(extra, ", ")
+	if len(named) > 200 { // IBKR's text, shown as is: keep it short
+		named = named[:200] + "…"
+	}
+	return fmt.Errorf("%w (it granted %s besides %s) — connect again and allow read access only", ErrTooMuch, named, Scope)
+}
 
 func (s *Service) keep(st *State, t tokenResponse) {
 	st.AccessToken = t.AccessToken
@@ -308,8 +327,10 @@ func (s *Service) Callback(ctx context.Context, code, state string) error {
 				s.postForm(ctx, s.AuthBase+"/oauth2/api/v1/token/revoke", url.Values{"token": {tok}, "client_id": {st.ClientID}}, nil)
 			}
 		}
+		err := tooMuch(t.Scope)
+		st.LastError = err.Error()
 		s.save(st)
-		return errTooMuch
+		return err
 	}
 	s.keep(&st, t)
 	st.ConnectedAt, st.LastError, st.Lapsed = s.Now().UTC().Format(time.RFC3339), "", false
@@ -363,9 +384,10 @@ func (s *Service) accessToken(ctx context.Context) (string, error) {
 	}
 	if !readOnly(t.Scope) {
 		s.postForm(ctx, s.AuthBase+"/oauth2/api/v1/token/revoke", url.Values{"token": {t.AccessToken}, "client_id": {st.ClientID}}, nil)
-		st.AccessToken, st.RefreshToken, st.LastError = "", "", errTooMuch.Error()
+		err := tooMuch(t.Scope)
+		st.AccessToken, st.RefreshToken, st.LastError = "", "", err.Error()
 		s.save(st)
-		return "", errTooMuch
+		return "", err
 	}
 	s.keep(&st, t)
 	if err := s.save(st); err != nil {

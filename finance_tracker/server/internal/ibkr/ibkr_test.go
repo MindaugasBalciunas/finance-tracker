@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -304,11 +305,18 @@ func TestIBKRRefusesBroaderScope(t *testing.T) {
 	}
 	pu, _ := url.Parse(u)
 	challenge = pu.Query().Get("state")
-	if err := s.Callback(context.Background(), "code", challenge); err == nil || !strings.Contains(err.Error(), "more than read-only") {
+	err = s.Callback(context.Background(), "code", challenge)
+	if !errors.Is(err, ibkr.ErrTooMuch) {
 		t.Fatalf("broader scope accepted: %v", err)
 	}
-	if s.Status().Connected || len(revoked) != 2 {
-		t.Fatalf("kept or not revoked: %+v %v", s.Status(), revoked)
+	// The error, and the status the settings page shows, name what IBKR
+	// granted beyond read-only — and only that.
+	st := s.Status()
+	if !strings.Contains(err.Error(), "mcp.orders.submit besides mcp.read") || st.LastError != err.Error() {
+		t.Errorf("error %q, last error %q: want the extra scope named", err, st.LastError)
+	}
+	if st.Connected || len(revoked) != 2 {
+		t.Fatalf("kept or not revoked: %+v %v", st, revoked)
 	}
 }
 
