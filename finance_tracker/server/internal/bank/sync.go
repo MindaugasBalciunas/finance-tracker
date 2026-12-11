@@ -69,7 +69,7 @@ func (s *Service) SyncAll(ctx context.Context, psu openbanking.PSU, days int, on
 		return nil, err
 	}
 	res := &SyncResult{Accounts: []AccountSync{}}
-	owned := s.ownIBANs()
+	owned, kinds := s.ownIBANs(), s.accountKinds()
 	synced := map[string]bool{}
 	for i := range conns {
 		c := &conns[i]
@@ -99,7 +99,7 @@ func (s *Service) SyncAll(ctx context.Context, psu openbanking.PSU, days int, on
 				headers = requiredHeaders(ctx, cl, c)
 				headersLoaded = true
 			}
-			n, err := s.syncAccount(ctx, cl, c, a, psu, headers, days, set, owned, res, &row)
+			n, err := s.syncAccount(ctx, cl, c, a, psu, headers, days, set, owned, kinds, res, &row)
 			if err != nil {
 				row.Error = err.Error()
 				res.Failed++
@@ -137,6 +137,26 @@ func requiredHeaders(ctx context.Context, cl *openbanking.Client, c *Connection)
 	return nil
 }
 
+// accountKinds maps every ledger account to its kind, so a transfer matched
+// to an own account by IBAN can be filed by what that account is: money into
+// a broker or pension is invested, not just moved.
+func (s *Service) accountKinds() map[string]string {
+	out := map[string]string{}
+	rows, err := s.DB.Query(`SELECT id, kind FROM accounts`)
+	if err != nil {
+		log.Printf("bank: account kinds: %v", err) // own transfers then file as plain moves
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, kind string
+		if rows.Scan(&id, &kind) == nil {
+			out[id] = kind
+		}
+	}
+	return out
+}
+
 func (s *Service) ownIBANs() map[string]string {
 	out := map[string]string{}
 	// Accounts the bank doesn't link (a savings account entered by hand) can
@@ -161,7 +181,7 @@ func (s *Service) ownIBANs() map[string]string {
 }
 
 func (s *Service) syncAccount(ctx context.Context, cl *openbanking.Client, c *Connection, a *BankAccount, psu openbanking.PSU,
-	headers []string, days int, set Settings, owned map[string]string, res *SyncResult, row *AccountSync) (int, error) {
+	headers []string, days int, set Settings, owned, kinds map[string]string, res *SyncResult, row *AccountSync) (int, error) {
 	now := time.Now()
 	from := now.AddDate(0, 0, -firstSyncDays)
 	if days > 0 {
@@ -221,7 +241,7 @@ func (s *Service) syncAccount(ctx context.Context, cl *openbanking.Client, c *Co
 	}
 	row.Fetched = len(all)
 	res.Fetched += len(all)
-	n, err := s.stage(all, a, from, Context{OwnerNames: set.OwnerNames, OwnIBANs: owned}, res)
+	n, err := s.stage(all, a, from, Context{OwnerNames: set.OwnerNames, OwnIBANs: owned, Kinds: kinds}, res)
 	if err != nil {
 		return 0, err
 	}

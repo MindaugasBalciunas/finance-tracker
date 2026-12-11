@@ -49,6 +49,7 @@ type Proposal struct {
 type Context struct {
 	OwnerNames []string          // payee names that mean "me" (own-account transfers)
 	OwnIBANs   map[string]string // IBAN → ledger account id of own linked accounts
+	Kinds      map[string]string // ledger account id → kind (brokerage, pension…)
 }
 
 // ExternalID is the upsert and dedup key. The format is unchanged from v1 so
@@ -254,6 +255,35 @@ func purpose(payee, details string) string {
 	return d
 }
 
+// ownTransferCategory files a move between two own accounts by what they
+// are. Money into a broker, crypto or pension account is invested (and money
+// back out of one counts against it), so a Swedbank top-up of the fund
+// account shows in the savings rate instead of vanishing as a cash shuffle.
+// Both sides are looked at, so the row synced from the fund's own feed reads
+// the same as the one from the checking account, and merging the two can't
+// pick a different category by which was accepted first.
+func ownTransferCategory(other, synced string) string {
+	if c := wealthCategory(other); c != "" {
+		return c
+	}
+	if c := wealthCategory(synced); c != "" {
+		return c
+	}
+	return "transfer.internal"
+}
+
+func wealthCategory(kind string) string {
+	switch kind {
+	case "brokerage", "crypto":
+		return "transfer.invest"
+	case "pension":
+		return "transfer.pension"
+	case "loan":
+		return "transfer.debt" // principal paid into a loan is saving
+	}
+	return ""
+}
+
 func (p *Proposal) set(kind, category, merchantName, note string) {
 	p.Kind, p.Category, p.Merchant, p.Note = kind, category, merchantName, note
 }
@@ -308,7 +338,7 @@ func classify(p *Proposal, payee, details, accountID string, ctx Context) {
 	case own && has(low, "revolut"):
 		// falls through to the Revolut rule below
 	case own:
-		p.set("transfer", "transfer.internal", "", firstNonEmpty(purpose(payee, details), "Transfer between own accounts"))
+		p.set("transfer", ownTransferCategory(ctx.Kinds[ownAcct], ctx.Kinds[accountID]), "", firstNonEmpty(purpose(payee, details), "Transfer between own accounts"))
 		p.Verdict, p.VerdictNote = "internal", "a movement between your own accounts"
 		if in {
 			p.AccountID, p.ToAccountID = ownAcct, accountID

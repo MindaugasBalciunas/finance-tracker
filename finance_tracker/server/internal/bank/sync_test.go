@@ -613,3 +613,25 @@ func TestDeletingHoldsNewAndOld(t *testing.T) {
 		t.Fatalf("an old reservation must leave the hand-set €77: %v", got)
 	}
 }
+
+// An IBAN saved on a brokerage account reaches the classifier with that
+// account's kind: a top-up from the synced checking account is proposed as
+// invested, not as a cash shuffle.
+func TestOwnIBANOnBrokerageProposesInvest(t *testing.T) {
+	d, s, fb := setup(t)
+	if _, err := d.Exec(`UPDATE accounts SET details='{"iban":"LT99 0000 0000 0000 0001"}' WHERE id='ibkr'`); err != nil {
+		t.Fatal(err)
+	}
+	tx := openbanking.Transaction{EntryReference: "own1", Status: "BOOK", CreditDebitIndicator: "DBIT", BookingDate: today(-1),
+		TransactionAmount: openbanking.Amount{Currency: "EUR", Amount: "250.00"}, RemittanceInformation: []string{"Pervedimas"}}
+	tx.Creditor.Name = "Somebody"
+	tx.CreditorAccount.IBAN = "LT990000000000000001"
+	fb.booked["u1"] = []openbanking.Transaction{tx}
+	if _, err := s.SyncAll(context.Background(), openbanking.PSU{}, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	rows := inbox(t, s, "open")
+	if len(rows) != 1 || rows[0].Kind != "transfer" || rows[0].Category != "transfer.invest" || rows[0].ToAccountID != "ibkr" {
+		t.Fatalf("want a transfer.invest to ibkr, got %+v", rows)
+	}
+}

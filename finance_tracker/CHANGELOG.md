@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.10.0 — A transfer to your own fund account counts as invested
+
+### Bank sync
+- **A move matched by IBAN is filed by the account it reaches.** If an account in Wealth has its IBAN set, a transfer to or from it was always filed as a plain move between your own accounts. Now money into a broker or crypto account is *invested*, into a pension account is *pension*, into a loan is *debt* (principal is saving), and money back out of a broker or pension counts against investing. Savings and checking stay a plain move. The same transfer reads the same whichever of the two accounts' bank feeds it comes from.
+
+**After updating:** in Wealth, open **Swedbank savings** and add its IBAN, and **Swedbank Robur funds** too if your Swedbank investment account pays for the funds. From the next sync, moves to and from them fill in both accounts by themselves.
+
 ## 3.9.1 — The forecast matches your plan: April ≈ €6,550, not €2,600
 
 Six bugs found on real data after 3.9.0, fixed:

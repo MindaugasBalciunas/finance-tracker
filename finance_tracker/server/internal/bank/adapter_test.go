@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"ft/internal/bank/openbanking"
+	"ft/internal/ledger"
 )
 
 func row(ref, dk, amount, payee, details string) openbanking.Transaction {
@@ -86,6 +87,55 @@ func TestClassification(t *testing.T) {
 	own.CreditorAccount.IBAN = "LT00 0000 0000 0000 0002"
 	if p := Adapt(own, 1, "swed", ctx); p.ToAccountID != "seb" || p.Verdict != "internal" {
 		t.Errorf("own IBAN: %+v", p)
+	} else if p.Category != "transfer.internal" {
+		t.Errorf("own checking IBAN files as %s, want transfer.internal", p.Category)
+	}
+}
+
+// A move matched by IBAN takes its category from the accounts on both sides:
+// topping up the Swedbank fund account is investing, money back from it
+// counts against investing, savings stay a plain move, and the row synced
+// from the fund's own feed reads the same as the one from checking.
+func TestOwnIBANCategoryFollowsAccountKind(t *testing.T) {
+	kctx := Context{OwnerNames: ctx.OwnerNames,
+		OwnIBANs: map[string]string{"LT000000000000000001": "swed", "LT000000000000000003": "swed_etf", "LT000000000000000004": "swedbank_savings",
+			"LT000000000000000005": "pillar3", "LT000000000000000006": "mortgage", "LT000000000000000007": "btc", "LT000000000000000008": "nokind"},
+		Kinds: map[string]string{"swed": "checking", "swed_etf": "brokerage", "swedbank_savings": "savings", "pillar3": "pension", "mortgage": "loan", "btc": "crypto", "ibkr": "brokerage"}}
+	cases := []struct {
+		name, dir, synced, iban, cat, from, to string
+		wealth                                 int
+	}{
+		{"to broker", "DBIT", "swed", "LT00 0000 0000 0000 0003", "transfer.invest", "swed", "swed_etf", 1},
+		{"from broker", "CRDT", "swed", "LT000000000000000003", "transfer.invest", "swed_etf", "swed", -1},
+		{"to savings", "DBIT", "swed", "LT000000000000000004", "transfer.internal", "swed", "swedbank_savings", 0},
+		{"from savings", "CRDT", "swed", "LT000000000000000004", "transfer.internal", "swedbank_savings", "swed", 0},
+		{"to pension", "DBIT", "swed", "LT000000000000000005", "transfer.pension", "swed", "pillar3", 1},
+		{"from pension", "CRDT", "swed", "LT000000000000000005", "transfer.pension", "pillar3", "swed", -1},
+		{"to crypto", "DBIT", "swed", "LT000000000000000007", "transfer.invest", "swed", "btc", 1},
+		{"to loan", "DBIT", "swed", "LT000000000000000006", "transfer.debt", "swed", "mortgage", 1},
+		{"no kind known", "DBIT", "swed", "LT000000000000000008", "transfer.internal", "swed", "nokind", 0},
+		// Seen from the fund's own feed: the other side is checking.
+		{"fund feed, in from checking", "CRDT", "swed_etf", "LT000000000000000001", "transfer.invest", "swed", "swed_etf", 1},
+		{"fund feed, out to checking", "DBIT", "swed_etf", "LT000000000000000001", "transfer.invest", "swed_etf", "swed", -1},
+		// Between two investment accounts: invested, but neutral.
+		{"broker to broker", "DBIT", "ibkr", "LT000000000000000003", "transfer.invest", "ibkr", "swed_etf", 0},
+	}
+	for _, c := range cases {
+		tx := row("k-"+c.name, c.dir, "500", "MINDAUGAS BALČIŪNAS", "pervedimas")
+		if c.dir == "DBIT" {
+			tx.CreditorAccount.IBAN = c.iban
+		} else {
+			tx.DebtorAccount.IBAN = c.iban
+		}
+		p := Adapt(tx, 1, c.synced, kctx)
+		if p.Kind != "transfer" || p.Category != c.cat || p.AccountID != c.from || p.ToAccountID != c.to || p.Verdict != "internal" {
+			t.Errorf("%s: kind=%s cat=%s from=%s to=%s verdict=%s", c.name, p.Kind, p.Category, p.AccountID, p.ToAccountID, p.Verdict)
+			continue
+		}
+		lt := ledger.Tx{Kind: p.Kind, Category: p.Category, AccountID: p.AccountID, ToAccountID: p.ToAccountID, FromKind: kctx.Kinds[p.AccountID], ToKind: kctx.Kinds[p.ToAccountID]}
+		if got := lt.WealthDirection(); got != c.wealth {
+			t.Errorf("%s: counts %+d toward invested, want %+d", c.name, got, c.wealth)
+		}
 	}
 }
 
