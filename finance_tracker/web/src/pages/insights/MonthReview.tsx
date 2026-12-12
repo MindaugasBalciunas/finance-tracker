@@ -75,7 +75,7 @@ function MonthReviewView() {
         {r.salary_note && <p role="note" className="mt-1 flex items-start gap-1.5 text-xs text-warn"><Icon name="alert" size={14} className="mt-0.5 shrink-0" /><span>{r.salary_note}</span></p>}
         {f.income + due > 0 && (
           <div className="mt-3">
-            <div className="flex justify-between text-xs text-muted"><span>Savings rate{due > 0 && ', with pay still to come'} <b className="text-ink">{pct(fRate)}</b></span><span>usual {pct(avg.savings_rate)}</span></div>
+            <div className="flex flex-wrap justify-between gap-x-3 text-xs text-muted"><span>Savings rate{due > 0 ? ', with pay still to come' : f.projected_savings_rate != null ? ' so far' : ''} <b className="text-ink">{pct(fRate)}</b>{f.projected_savings_rate != null && <> · by month end ≈ <b className="text-ink">{pct(f.projected_savings_rate)}</b></>}</span><span>usual {pct(avg.savings_rate)}</span></div>
             <div className="relative mt-1 h-2 rounded-full bg-sunken">
               <div className={clsx('h-full rounded-full', fRate < avg.savings_rate ? 'bg-warn' : 'bg-good')} style={{ width: `${rate * 100}%` }} />
               <div className="absolute -top-1 h-4 w-0.5 rounded bg-ink" style={{ left: `${Math.max(0, Math.min(1, avg.savings_rate)) * 100}%` }} />

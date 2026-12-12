@@ -486,3 +486,17 @@ func TestBreakdownComparesWithTheMonthBefore(t *testing.T) {
 		t.Fatalf("%+v", cs)
 	}
 }
+
+// Essential means one thing everywhere: the owner's must/optional mark on a
+// payment wins over its category (ledger.Tx.Essential), as on Free money.
+func TestCashFlowEssentialFollowsTheOwnersMark(t *testing.T) {
+	groceries := tx("2026-12-05", "expense", "food.groceries", 100, "swed") // essential category
+	treat := tx("2026-12-06", "expense", "food.groceries", 30, "swed")
+	treat.Need = "optional"
+	repair := tx("2026-12-07", "expense", "leisure", 200, "swed") // optional category
+	repair.Need = "must"
+	m := insights.CashFlow([]ledger.Tx{groceries, treat, repair}, cats(t), "month", plan.DefaultSalaryRules)[0]
+	if m.Essential != E(300) || m.Discretionary != E(30) {
+		t.Errorf("essential %v, discretionary %v; want 300 and 30", m.Essential, m.Discretionary)
+	}
+}

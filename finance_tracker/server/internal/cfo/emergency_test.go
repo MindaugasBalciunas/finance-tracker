@@ -1,12 +1,14 @@
 package cfo_test
 
 import (
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
 
 	"ft/internal/cfo"
 	"ft/internal/goals"
+	"ft/internal/insights"
 	"ft/internal/ledger"
 	"ft/internal/money"
 	"ft/internal/plan"
@@ -69,6 +71,24 @@ func TestEmergencyFundComesBeforeTheWishList(t *testing.T) {
 	if !within || e.Committed != drop || e.Committed < E(1000) || e.Available != e.Bank+e.Cash-e.Committed || e.Target != o.Emergency.Target || e.Monthly <= 0 {
 		t.Errorf("committed %v, balances drop %v (a bill within the allowance: %v), available %v, target %v (overview %v)", e.Committed, drop, within, e.Available, e.Target, o.Emergency.Target)
 	}
+	// Beside it, the fund without the notes: the bank after what leaves.
+	if e.BankOnly != e.Bank-e.Committed || e.BankMonths >= e.Months {
+		t.Errorf("bank only %v (%v months) against the fund's %v months", e.BankOnly, e.BankMonths, e.Months)
+	}
+	// Every view that starts from the FI figures says the same months.
+	if fe := cfo.NetEmergency(d, insights.ComputeFI(mustTxs(t, d), mustCats(d), mustBook(t, d), st, now).Emergency, now); fe.Months != e.Months || fe.Cash != e.Available || fe.AllCash != E(11500) {
+		t.Errorf("FI emergency %+v, plan %v months of %v", fe, e.Months, e.Available)
+	}
+	if fp, err := cfo.BuildFIPlan(d, now); err != nil || fp.Emergency.Months != e.Months || fp.Emergency.Cash != e.Available {
+		t.Errorf("FI plan emergency %+v (%v), plan %v months", fp.Emergency, err, e.Months)
+	}
+	if sm, err := cfo.BuildSummary(d, now); err == nil {
+		for _, f := range sm.Findings {
+			if f.Key == "emergency" && (f.Amount != e.Available || !strings.Contains(f.Title, "emergency fund covers")) {
+				t.Errorf("summary finding %+v, plan %v", f, e.Available)
+			}
+		}
+	}
 	fiBefore := o.FIProgress
 	if e.Gap != max(0, e.Target-e.Available) || e.Spare != max(0, e.Available-e.Target) {
 		t.Errorf("gap %v spare %v", e.Gap, e.Spare)
@@ -96,8 +116,8 @@ func TestEmergencyFundComesBeforeTheWishList(t *testing.T) {
 	plan.SaveSettings(d, st)
 	o, _ = cfo.BuildOverview(d, now, 0)
 	e = o.EmergencyPlan
-	if e.CountsCash || e.Available != e.Bank-e.Committed || e.Gap <= 0 || e.Spare != 0 || o.Emergency.Cash != E(5500) {
-		t.Fatalf("without cash %+v (overview cash %v)", e, o.Emergency.Cash)
+	if e.CountsCash || e.Available != e.Bank-e.Committed || e.Gap <= 0 || e.Spare != 0 || o.Emergency.AllCash != E(5500) || o.Emergency.Cash != e.Available {
+		t.Fatalf("without cash %+v (overview cash %v of %v)", e, o.Emergency.Cash, o.Emergency.AllCash)
 	}
 	if o.FIProgress != fiBefore {
 		t.Errorf("leaving notes out of the fund moved FI progress %v → %v", fiBefore, o.FIProgress)
@@ -125,3 +145,13 @@ func TestEmergencyFundComesBeforeTheWishList(t *testing.T) {
 		t.Errorf("wish list offered %+v while the fund is short", wish)
 	}
 }
+
+func mustTxs(t *testing.T, d *sql.DB) []ledger.Tx {
+	txs, err := ledger.All(d, ledger.Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return txs
+}
+
+func mustCats(d *sql.DB) map[string]ledger.Category { c, _ := ledger.CategoryMap(d); return c }

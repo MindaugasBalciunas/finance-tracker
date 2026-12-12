@@ -2,6 +2,8 @@ package cfo_test
 
 import (
 	"fmt"
+	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -285,4 +287,84 @@ func TestEveryMonthsPlanReportCarriesItsSpendingBudget(t *testing.T) {
 	if r.Free == nil || r.Free.Spent != E(90) || r.Free.Wants.Spent != E(90) || r.Free.Needs.Spent != 0 || r.Free.Budgeted != E(600) {
 		t.Fatalf("September's spending budget %+v", r.Free)
 	}
+}
+
+// Mid-month, with pay in and the fixed bills not yet out, the month-to-date
+// savings rate is high by construction (81.7% on 12 Dec 2026). The
+// projected rate counts the €2,000 of fixed bills still to come and the
+// usual rest of the month, and lands well below it.
+func TestProjectedSavingsRateCountsWhatIsStillToCome(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)
+	for _, m := range []string{"2026-07", "2026-08", "2026-09", "2026-10"} {
+		Tx(t, d, ledger.Tx{Date: m + "-10", Amount: E(5000), Category: "salary", AccountID: "swed"})
+		if m != "2026-10" {
+			Tx(t, d, ledger.Tx{Date: m + "-17", Amount: E(2000), Category: "kids.alimony", AccountID: "swed"})
+			Tx(t, d, ledger.Tx{Date: m + "-20", Amount: E(900), Category: "food.groceries", AccountID: "swed"})
+		}
+	}
+	Tx(t, d, ledger.Tx{Date: "2026-10-05", Amount: E(400), Category: "food.groceries", AccountID: "swed"})
+	fixed := plan.Budget{Name: "Alimony", Kind: "fixed", Categories: []string{"kids.alimony"}, Amount: E(2000)}
+	if err := plan.Save(d, &fixed, ""); err != nil {
+		t.Fatal(err)
+	}
+	o, err := cfo.BuildOverview(d, now, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := o.Month.ProjectedSavingsRate
+	// Month to date: (5000 − 400) / 5000 = 92%. At month end the €2,000
+	// and the rest of the month's usual spending are gone too.
+	if r == nil || o.Month.SavingsRate < 0.9 {
+		t.Fatalf("month to date %v, projected %v", o.Month.SavingsRate, r)
+	}
+	want := (E(5000) - E(400) - E(2000) - o.Plan.ExpectedRest).Float() / 5000
+	if *r > 0.52 || math.Abs(*r-want) > 0.001 || o.Plan.ExpectedRest <= 0 {
+		t.Errorf("projected %v, want %.3f (rest of month %v)", *r, want, o.Plan.ExpectedRest)
+	}
+	// The month review judges the month by it, not by the 92% so far.
+	mr, err := cfo.BuildMonthReview(d, "2026-10", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mr.Flow.ProjectedSavingsRate == nil || *mr.Flow.ProjectedSavingsRate != *r || !strings.HasPrefix(mr.Verdict, "Heading for about") || mr.Tone != "neutral" {
+		t.Errorf("review %q (%s), projected %v", mr.Verdict, mr.Tone, mr.Flow.ProjectedSavingsRate)
+	}
+	// A month heading past its income says by how much, in euros.
+	Tx(t, d, ledger.Tx{Date: "2026-10-11", Amount: E(4000), Category: "leisure", AccountID: "swed"})
+	o, _ = cfo.BuildOverview(d, now, 0)
+	mr, _ = cfo.BuildMonthReview(d, "2026-10", now)
+	if o.Month.ProjectedSaved >= 0 || !strings.Contains(mr.Verdict, eurText(-o.Month.ProjectedSaved)+" more spent than earned") {
+		t.Errorf("over: kept %v, review %q", o.Month.ProjectedSaved, mr.Verdict)
+	}
+}
+
+// The plan beyond its income reaches the overview with what weighs in it.
+func TestOverviewSaysWhenThePlanExceedsIncome(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 10, 12, 12, 0, 0, 0, time.UTC)
+	plan.SaveSettings(d, plan.Settings{IncomeMode: "manual", ManualIncome: E(1000), WithdrawalRate: 4, ExpectedReturn: 5, EmergencyMonths: 3})
+	fixed := plan.Budget{Name: "Rent", Kind: "fixed", Categories: []string{"housing.rent"}, Amount: E(900)}
+	travel := plan.Budget{Name: "Travel", Kind: "spending", Categories: []string{"travel"}, Amount: E(300), Fund: true, StartMonth: "2026-09"}
+	for _, b := range []*plan.Budget{&fixed, &travel} {
+		if err := plan.Save(d, b, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o, err := cfo.BuildOverview(d, now, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Plan.OverIncome != E(200) || len(o.Plan.OverItems) != 1 || o.Plan.OverItems[0].Name != "Travel" || o.Plan.OverItems[0].Kind != "fund" {
+		t.Errorf("over %v items %+v", o.Plan.OverIncome, o.Plan.OverItems)
+	}
+}
+
+// eurText formats as the verdicts do: whole euros with thousands commas.
+func eurText(c money.Cents) string {
+	s := fmt.Sprint(int64(math.Round(c.Float())))
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return "€" + s
 }

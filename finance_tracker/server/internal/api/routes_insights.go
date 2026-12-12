@@ -390,7 +390,10 @@ func (s *Server) insightRoutes() {
 		if err != nil {
 			return nil, err
 		}
-		return insights.ComputeFI(txs, cats, book, plan.LoadSettings(s.DB), time.Now()), nil
+		now := time.Now()
+		fi := insights.ComputeFI(txs, cats, book, plan.LoadSettings(s.DB), now)
+		fi.Emergency = cfo.NetEmergency(s.DB, fi.Emergency, now) // the same months as Home
+		return fi, nil
 	})
 	s.handle("GET /api/insights/review", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		year := r.URL.Query().Get("year")

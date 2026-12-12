@@ -106,8 +106,12 @@ func TestEmergencyMilestoneUsesTheFundAfterWhatLeavesBeforePayday(t *testing.T) 
 		t.Fatalf("overview %v", err)
 	}
 	// Gross cash is over the target; the fund after the bill on the 20th isn't.
-	if o.Emergency.Cash < o.Emergency.Target || o.EmergencyPlan.Gap <= 0 {
-		t.Fatalf("set-up: gross %v target %v, plan %+v", o.Emergency.Cash, o.Emergency.Target, o.EmergencyPlan)
+	if o.Emergency.AllCash < o.Emergency.Target || o.EmergencyPlan.Gap <= 0 {
+		t.Fatalf("set-up: gross %v target %v, plan %+v", o.Emergency.AllCash, o.Emergency.Target, o.EmergencyPlan)
+	}
+	// The overview's own emergency figure says the same as the plan.
+	if o.Emergency.Cash != o.EmergencyPlan.Available || o.Emergency.Months != o.EmergencyPlan.Months {
+		t.Errorf("overview emergency %+v, plan %+v", o.Emergency, o.EmergencyPlan)
 	}
 	ms, err := cfo.Milestones(d, now)
 	if err != nil {

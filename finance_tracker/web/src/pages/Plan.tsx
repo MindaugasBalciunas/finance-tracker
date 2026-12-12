@@ -429,7 +429,7 @@ function Summary({ r, current, onTrim }: { r: PlanReport; current: boolean; onTr
         )}
         {unallocated < 0 && !shortPay && (
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-bad">
-            <span>The plan allocates {eur(-unallocated)} more than the income base.</span>
+            <span>The plan allocates {eur(-unallocated)} more than the income base{r.over_items?.length ? <>; weighing most in the plan: {r.over_items.map((it, i) => <span key={i}>{i > 0 && ', '}{it.kind === 'fund' ? `${it.name} fund set-aside` : `${it.name} (${it.line})`} <span className="tnum">{eur(it.amount)}</span></span>)}</> : '.'}{r.over_items?.length ? '.' : ''}</span>
             {trim && current && <button className="chip hover:bg-sunken" onClick={() => onTrim(trim, Math.floor((trim.monthly_share + unallocated) * 100) / 100)}>Take it off {trim.name} ({eur(trim.monthly_share)} → {eur(Math.floor((trim.monthly_share + unallocated) * 100) / 100)})</button>}
           </div>
         )}

@@ -69,6 +69,9 @@ export function EmergencyFund() {
             <li key={l} className="flex justify-between gap-3 px-3 py-1.5"><span className="text-ink2">{l}</span><span className={clsx('tnum', v < 0 && 'text-ink2')}>{note ?? (v < 0 ? `−${eur(-v)}` : eur(v))}</span></li>
           ))}
           <li className="flex justify-between gap-3 bg-sunken/50 px-3 py-1.5 font-medium"><span>Emergency fund</span><span className="tnum">{eur(e.available)}</span></li>
+          {e.counts_cash && e.cash > 0 && (
+            <li className="flex justify-between gap-3 px-3 py-1.5 text-ink2"><span>Without the notes (bank only)</span><span className={clsx('tnum', e.bank_only < e.target && 'text-warn')}>{eur(e.bank_only)} · {e.bank_months.toFixed(1)} mo</span></li>
+          )}
         </ul>
       </div>
     </Card>

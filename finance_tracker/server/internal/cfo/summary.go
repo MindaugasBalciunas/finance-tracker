@@ -350,17 +350,17 @@ func BuildSummary(d *sql.DB, now time.Time) (*Summary, error) {
 
 	// 7. Emergency fund.
 	if book, err := wealth.LoadBook(d); err == nil {
-		e := insights.ComputeFI(txs, cats, book, settings, now).Emergency
+		e := NetEmergency(d, insights.ComputeFI(txs, cats, book, settings, now).Emergency, now)
 		if e.MonthlyEssential > 0 {
 			// Compare the money, not the rounded months: €8,956 against a
 			// €9,038 target read "3.0 months — going well". Short rounds down.
 			short := e.Cash < e.Target
-			months := float64(e.Cash) / float64(e.MonthlyEssential)
+			months := max(0, float64(e.Cash)/float64(e.MonthlyEssential)) // the net fund can be below zero
 			if short {
 				months = math.Floor(months*10) / 10
 			}
 			fd := Finding{Key: "emergency", Amount: e.Cash, Link: "/wealth/fi",
-				Title:  fmt.Sprintf("Cash covers %.1f months of essentials", months),
+				Title:  fmt.Sprintf("The emergency fund covers %.1f months of essentials", months),
 				Detail: fmt.Sprintf("Essentials run %s a month; the target is %.0f months (%s).", eurN(e.MonthlyEssential), e.TargetMonths, eurN(e.Target))}
 			fd.Tone = "good"
 			if short {

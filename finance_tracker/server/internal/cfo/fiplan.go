@@ -131,6 +131,7 @@ func BuildFIPlan(d *sql.DB, now time.Time) (*FIPlan, error) {
 		return nil, err
 	}
 	fi := insights.ComputeFI(txs, cats, book, settings, now)
+	fi.Emergency = NetEmergency(d, fi.Emergency, now) // the same months as Home
 	p := &FIPlan{FI: fi, Levels: []FreedomLevel{}, Payouts: []PayoutPoint{}, PayoutsByMonth: []PayoutPoint{}, WhatIfs: []WhatIf{}, Notes: []string{}}
 	wr := settings.WithdrawalRate
 	if wr <= 0 {

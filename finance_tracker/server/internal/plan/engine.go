@@ -135,6 +135,13 @@ type Report struct {
 	Unreviewed      money.Cents `json:"unreviewed,omitempty"`
 	UnreviewedCount int         `json:"unreviewed_count,omitempty"`
 	SafeToSpend     money.Cents `json:"safe_to_spend"`
+	// OverIncome: how much the month's plan (fixed + saving + spending,
+	// fund set-asides and planned one-offs included) exceeds the income
+	// base, and OverItems the set-asides and one-offs that weigh most in
+	// it. December 2026's plan came to €6,698.91 against €6,050 pay; the
+	// app showed only a negative "left to spend", not why.
+	OverIncome money.Cents `json:"over_income,omitempty"`
+	OverItems  []OverItem  `json:"over_items,omitempty"`
 	// Free spending per month (discretionary minus what funds covered) —
 	// the same money SafeToSpend draws on. For daily pace and "typical".
 	FreeSpentByMonth map[string]money.Cents `json:"-"`
@@ -600,7 +607,46 @@ func Compute(budgets []Budget, txs []ledger.Tx, month string, now time.Time, set
 	}
 	r.SalaryNote = SalaryChangeNote(month, salary)
 	r.SafeToSpend = r.IncomeBase - r.FixedPlanned - r.SavingPlanned - r.FundContributions - (r.DiscretionarySpent - r.FundSpent) - r.FundOverdrawn
+	r.OverIncome, r.OverItems = overIncome(r, month)
 	return r
+}
+
+// OverItem is one thing that takes a month's plan past its income.
+type OverItem struct {
+	Name   string      `json:"name"`
+	Line   string      `json:"line"`
+	Kind   string      `json:"kind"` // fund (a set-aside) | planned (a one-off)
+	Amount money.Cents `json:"amount"`
+}
+
+// overIncome: by how much the plan exceeds the income base, and the
+// discretionary pieces behind it, largest first — the funds' set-asides and
+// the month's planned one-offs on ordinary lines. Fixed and saving lines
+// aren't listed: they are what the month is built around.
+func overIncome(r *Report, month string) (money.Cents, []OverItem) {
+	over := r.FixedPlanned + r.SavingPlanned + r.SpendingPlanned - r.IncomeBase
+	if over <= 0 || r.IncomeBase <= 0 {
+		return 0, nil
+	}
+	var items []OverItem
+	for _, l := range r.Lines {
+		if l.Kind != "spending" {
+			continue
+		}
+		if l.FundIn(month) {
+			if l.MonthlyShare > 0 {
+				items = append(items, OverItem{Name: l.Name, Line: l.Name, Kind: "fund", Amount: l.MonthlyShare})
+			}
+			continue
+		}
+		for _, p := range l.Planned {
+			if p.Status != "skipped" && p.Amount > 0 {
+				items = append(items, OverItem{Name: p.Label, Line: l.Name, Kind: "planned", Amount: p.Amount})
+			}
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Amount > items[j].Amount })
+	return over, items[:min(5, len(items))]
 }
 
 // fundNeed: what a fund must add a month, from next month to the last

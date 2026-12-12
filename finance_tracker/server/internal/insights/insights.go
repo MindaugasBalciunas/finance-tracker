@@ -80,6 +80,13 @@ type Flow struct {
 	// counting it. Income and SavingsRate stay what actually came in.
 	ExpectedSalary      money.Cents `json:"expected_salary,omitempty"`
 	ExpectedSavingsRate *float64    `json:"expected_savings_rate,omitempty"`
+	// ProjectedSavingsRate: this month's rate at month end, as the plan sees
+	// it — the fixed bills still to come and the usual rest-of-month
+	// spending counted (cfo fills it on the overview). SavingsRate is month
+	// to date: on 12 Dec 2026 it read 81.7% before €2,361.66 of fixed debits
+	// on the 17th.
+	ProjectedSavingsRate *float64    `json:"projected_savings_rate,omitempty"`
+	ProjectedSaved       money.Cents `json:"projected_saved,omitempty"` // the same in euros
 }
 
 func periodKey(date, granularity string) string {
@@ -127,7 +134,10 @@ func CashFlow(txs []ledger.Tx, cats map[string]ledger.Category, granularity stri
 		case t.Kind == "expense":
 			f.Spending += t.Amount
 			f.SpendingBy[ledger.Top(t.Category)] += t.Amount
-			if c, ok := cats[t.Category]; ok && c.Essential {
+			// The owner's must/optional mark wins over the category, as on
+			// the Free money card (ledger.Tx.Essential): December 2026 was
+			// €410.37 essential here by category and €543.84 there.
+			if t.Essential(cats) {
 				f.Essential += t.Amount
 			} else {
 				f.Discretionary += t.Amount

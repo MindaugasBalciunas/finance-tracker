@@ -63,9 +63,15 @@ type FIPoint struct {
 	Target     money.Cents `json:"target"`
 }
 
-// Emergency is the cash buffer against essential spending.
+// Emergency is the cash buffer against essential spending. ComputeFI fills
+// it from all the cash there is; cfo.NetEmergency replaces Cash and Months
+// with the fund the plan holds itself to (after what leaves before payday
+// and the wish list's set-asides) and keeps the gross figure in AllCash, so
+// every page and tool says the same months.
 type Emergency struct {
 	Cash             money.Cents `json:"cash"`
+	AllCash          money.Cents `json:"all_cash,omitempty"` // every cash account today, before what leaves
+	Basis            string      `json:"basis,omitempty"`    // what Cash counts`
 	MonthlyEssential money.Cents `json:"monthly_essential"`
 	Months           float64     `json:"months"`
 	TargetMonths     float64     `json:"target_months"`

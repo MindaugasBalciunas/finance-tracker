@@ -41,7 +41,7 @@ export interface Flow {
   income_by: Record<string, number>; spending_by: Record<string, number>
   refunds?: number
   /** Salary still due for the month (its pay window is open): what the plan expects, and the rate counting it. */
-  expected_salary?: number; expected_savings_rate?: number
+  expected_salary?: number; expected_savings_rate?: number; projected_savings_rate?: number; projected_saved?: number
 }
 
 export interface Snapshot {
@@ -106,10 +106,12 @@ export interface Overview {
     free_spent: number; days_left: number; per_day_left: number; avg_day: number; typical_day: number; typical_one_offs?: number; expected_day: number; expected_rest?: number; projected_left: number; projected_left_before_funds?: number; funds_shortfall?: number; run_out_day?: number
     free_planned?: number; track?: { month: string; left: number; spent: number }[] | null; funds_over?: LineBrief[] | null; unreviewed?: number; unreviewed_count?: number; over: LineBrief[] | null; lines?: LineBrief[] | null
     income_actual: number; fixed_planned: number; fixed_spent: number; saving_planned: number; saved_actual: number; fund_set_aside: number; fund_overdrawn?: number
+    /** How much the month's plan exceeds its income, and what weighs most in it. */
+    over_income?: number; over_items?: { name: string; line: string; kind: 'fund' | 'planned'; amount: number }[]
     fixed?: { name: string; budgeted: number; spent: number; due?: string; paid?: string }[] | null
     days?: { day: number; spent: number; cum?: number; typical: number; proj?: number }[] | null
     events?: { day: number; kind: 'fixed' | 'income'; label: string; amount: number; done: boolean }[] | null }
-  emergency: { cash: number; monthly_essential: number; months: number; target_months: number; target: number }
+  emergency: { cash: number; monthly_essential: number; months: number; target_months: number; target: number; all_cash?: number; basis?: string }
   /** The emergency fund after what leaves before payday and the wish list's set-asides. */
   emergency_plan?: EmergencyPlan
   fi_progress: number; years_to_fi: number
@@ -167,6 +169,8 @@ export interface PlannedView {
 }
 export interface PlanReport {
   month: string; months: string[]; income_base: number; income_base_source: string; income_actual: number; salary_note?: string
+  /** How much the month's plan exceeds the income base, and the set-asides and one-offs that weigh most in it. */
+  over_income?: number; over_items?: { name: string; line: string; kind: 'fund' | 'planned'; amount: number }[]
   lines: PlanLine[]; fixed_planned: number; saving_planned: number; spending_planned: number; fixed_spent: number; fixed_expense?: number; saved_actual: number
   discretionary_spent: number; fund_contributions: number; fund_spent: number; fund_overdrawn?: number; refunds?: number; unreviewed?: number; unreviewed_count?: number; safe_to_spend: number
   unbudgeted: { category: string; spent: number; year_spent: number; history: MonthCell[]; suggestion?: Suggestion }[]
@@ -247,7 +251,7 @@ export type FreedomLevel = { key: string; title: string; detail: string; monthly
 export type FIPlan = {
   annual_spend: number; spend_source: string; target: number; investable: number; progress: number; monthly_invested: number
   expected_return: number; withdrawal_rate: number; years_to_fi: number; fi_date?: string; fi_age?: number; target_age?: number; required_monthly?: number
-  emergency: { cash: number; monthly_essential: number; months: number; target_months: number; target: number }
+  emergency: { cash: number; monthly_essential: number; months: number; target_months: number; target: number; all_cash?: number; basis?: string }
   levels: FreedomLevel[]; passive_now: number; obligations: number; essentials: number; spending: number
   coast: { age: number; needed: number; date?: string; months: number; done: boolean; detail: string; later?: { age: number; date?: string; done: boolean }[] }
   payouts: PayoutPoint[]
@@ -284,6 +288,8 @@ export type PayoutPoint = { year: number; month?: string; age?: number; investab
 export type EmergencyPlan = {
   bank: number; cash: number; counts_cash: boolean; committed: number; set_aside: number; available: number
   monthly_essential: number; target_months: number; target: number; months: number; gap: number; spare: number; payday?: string
+  /** The fund without the Cash account's notes: the bank after what leaves before payday. */
+  bank_only: number; bank_months: number
 }
 
 /** A transaction as a recurring payment: what it is marked as, what it already matches (and how), the items to pick from and the item it would make. */

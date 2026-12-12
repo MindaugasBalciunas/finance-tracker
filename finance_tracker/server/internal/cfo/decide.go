@@ -76,7 +76,7 @@ func DecisionImpact(d *sql.DB, amount money.Cents, now time.Time) (*Impact, erro
 	}
 
 	// The buffer, if it is paid from cash.
-	if em := fi.Emergency; em.MonthlyEssential > 0 && em.TargetMonths > 0 {
+	if em := NetEmergency(d, fi.Emergency, now); em.MonthlyEssential > 0 && em.TargetMonths > 0 {
 		after := (em.Cash - amount).Float() / em.MonthlyEssential.Float()
 		tone := "good"
 		switch {

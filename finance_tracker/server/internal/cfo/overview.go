@@ -6,6 +6,7 @@ package cfo
 
 import (
 	"database/sql"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -127,6 +128,10 @@ type PlanPulse struct {
 	SavingPlanned money.Cents `json:"saving_planned"`
 	SavedActual   money.Cents `json:"saved_actual"`
 	FundSetAside  money.Cents `json:"fund_set_aside"`
+	// OverIncome / OverItems: the month's plan beyond its income and what
+	// weighs most in it (plan.Report's), so the overview says it too.
+	OverIncome money.Cents     `json:"over_income,omitempty"`
+	OverItems  []plan.OverItem `json:"over_items,omitempty"`
 	// FundOverdrawn: funds paid beyond what they held — taken from free money.
 	FundOverdrawn money.Cents  `json:"fund_overdrawn"`
 	Fixed         []FixedBrief `json:"fixed"` // each obligation: paid, or when it is due
@@ -378,7 +383,7 @@ func buildOverview(d *sql.DB, now time.Time, inboxOpen int, month **plan.Report)
 	o.Plan.Free = plan.Free(&plan.Report{}, nil) // empty lists, not null, if the engine fails
 	if r := reports[thisM]; rerr == nil {
 		o.Plan = PlanPulse{SafeToSpend: r.SafeToSpend, IncomeBase: r.IncomeBase, IncomeActual: r.IncomeActual,
-			FixedPlanned: r.FixedPlanned, FixedSpent: r.FixedSpent, SavingPlanned: r.SavingPlanned, SavedActual: r.SavedActual, FundSetAside: r.FundContributions, FundOverdrawn: r.FundOverdrawn}
+			FixedPlanned: r.FixedPlanned, FixedSpent: r.FixedSpent, SavingPlanned: r.SavingPlanned, SavedActual: r.SavedActual, FundSetAside: r.FundContributions, FundOverdrawn: r.FundOverdrawn, OverIncome: r.OverIncome, OverItems: r.OverItems}
 		o.Plan.Unreviewed, o.Plan.UnreviewedCount = r.Unreviewed, r.UnreviewedCount
 		o.Plan.Free = *r.Free
 		o.Plan.FreeMoney = r.FreeMoney
@@ -463,6 +468,8 @@ func buildOverview(d *sql.DB, now time.Time, inboxOpen int, month **plan.Report)
 	}
 	o.Cash = buildCashPlan(d, txs, &o.Plan, fixedCats, book, now)
 	o.EmergencyPlan = buildEmergencyPlan(d, book, o.Emergency, o.Cash, now)
+	o.EmergencyPlan.apply(&o.Emergency)
+	o.Month.ProjectedSavingsRate, o.Month.ProjectedSaved = projectedRate(o, wealth.Loans(book, txs, now), fixedCats, now)
 	budgetDiffs := 0
 	if r := reports[thisM]; rerr == nil {
 		for _, l := range r.Lines {
@@ -746,4 +753,36 @@ func dayFrom(date string) int {
 		return 0
 	}
 	return t.Day()
+}
+
+// projectedRate is this month's savings rate at month end, and the euros
+// kept: income (the plan's, or what came if more) less spending so far, the
+// fixed lines still to pay — without the loan principal due later this
+// month when a fixed line pays the loan (principal is saving, not spending)
+// — and the rest of the month at the usual pace (the pulse's ExpectedRest).
+// nil without a plan income.
+func projectedRate(o *Overview, loans []wealth.LoanView, fixedCats [][]string, now time.Time) (*float64, money.Cents) {
+	p := o.Plan
+	in := max(o.Month.Income, p.IncomeBase)
+	if in <= 0 {
+		return nil, 0
+	}
+	paysLoan := false
+	for _, cs := range fixedCats {
+		for _, c := range cs {
+			paysLoan = paysLoan || c == "transfer.debt" || c == "transfer"
+		}
+	}
+	end := time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
+	var principalDue money.Cents
+	for _, l := range loans {
+		if paysLoan && l.NextDate >= now.Format("2006-01-02") && l.NextDate <= end {
+			principalDue += l.NextPrincipal
+		}
+	}
+	unpaid := max(0, p.FixedPlanned-p.FixedSpent)
+	fixedDue := unpaid - min(principalDue, unpaid)
+	kept := in - (o.Month.Spending + fixedDue + max(0, p.ExpectedRest))
+	r := math.Round(kept.Float()/in.Float()*1000) / 1000
+	return &r, kept
 }

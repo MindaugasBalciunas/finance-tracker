@@ -61,8 +61,8 @@ kind = dict(db.execute('SELECT id, kind FROM accounts'))
 settings = json.loads((db.execute("SELECT value FROM settings WHERE key='plan'").fetchone() or ['{}'])[0])
 rules = settings.get('salary_rules') or [{'from': '', 'paid_by_day': 3}]
 ess_flag = dict(db.execute('SELECT id, essential FROM categories'))
-txs = [dict(zip(('date', 'kind', 'amount', 'src', 'dst', 'cat', 'merchant', 'pending'), r)) for r in db.execute(
-    'SELECT date, kind, amount/100.0, COALESCE(account_id,""), COALESCE(to_account_id,""), category, merchant, pending FROM transactions')]
+txs = [dict(zip(('date', 'kind', 'amount', 'src', 'dst', 'cat', 'merchant', 'pending', 'need'), r)) for r in db.execute(
+    'SELECT date, kind, amount/100.0, COALESCE(account_id,""), COALESCE(to_account_id,""), category, merchant, pending, COALESCE(need,"") FROM transactions')]
 WEALTH_OUT = {'brokerage', 'pension', 'crypto'}
 WEALTH = WEALTH_OUT | {'loan', 'property', 'vehicle'}
 CASH = {'checking', 'savings', 'cash'}
@@ -96,8 +96,13 @@ def flow_month(t):
     return t['date'][:7]
 
 
-def essential(c):
-    # a category's own flag; a category not in the table takes its parent's
+def essential(c, need=''):
+    # the owner's must/optional mark on the payment wins (since 3.14.0);
+    # else a category's own flag, a category not in the table taking its parent's
+    if need == 'must':
+        return True
+    if need == 'optional':
+        return False
     return bool(ess_flag[c]) if c in ess_flag else bool(ess_flag.get(top(c)))
 
 
@@ -129,7 +134,7 @@ for t in txs:
                 f['salary'] += t['amount']
     elif t['kind'] == 'expense':
         f['expense'] += t['amount']
-        if essential(t['cat']):
+        if essential(t['cat'], t['need']):
             f['essential'] += t['amount']
     v, payroll = invested(t)
     f['invested'] += v

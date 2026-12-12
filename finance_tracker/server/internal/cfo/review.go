@@ -141,6 +141,13 @@ func BuildMonthReview(d *sql.DB, month string, now time.Time) (*MonthReview, err
 		return nil, err
 	}
 	r.Flow, r.salaryDue = one[0], plan.SalaryDue(month, salary)
+	// This month: the rate at month end too, as the overview projects it,
+	// so a review on the 12th doesn't read 81.7% before the fixed bills.
+	if month == now.Format("2006-01") {
+		if ov, err := BuildOverview(d, now, 0); err == nil {
+			r.Flow.ProjectedSavingsRate, r.Flow.ProjectedSaved = ov.Month.ProjectedSavingsRate, ov.Month.ProjectedSaved
+		}
+	}
 	r.Previous = byPeriod[sel.AddDate(0, -1, 0).Format("2006-01")]
 	var avg insights.Flow
 	for i := 1; i <= 6; i++ {
@@ -376,6 +383,14 @@ func verdict(r *MonthReview) (string, string, []Highlight) {
 	case r.salaryUntil != "":
 		hs = append(hs, Highlight{"neutral", fmt.Sprintf("Not final yet: salary paid by %s still counts in this month.", shortDay(r.salaryUntil))})
 	}
+	// Pay in, bills not yet out: judge the month by where it is heading, not
+	// by a mid-month 82% that the fixed debits on the 17th take back.
+	projected := false
+	if p := f.ProjectedSavingsRate; p != nil && !r.Complete && f.ExpectedSavingsRate == nil && f.Income > 0 {
+		projected = true
+		f.SavingsRate = *p
+		f.Saved = f.ProjectedSaved
+	}
 	switch {
 	case f.Saved < 0:
 		tone, head = "bad", fmt.Sprintf("You spent %s more than you earned.", eurS(-f.Saved))
@@ -386,7 +401,14 @@ func verdict(r *MonthReview) (string, string, []Highlight) {
 	default:
 		head = fmt.Sprintf("You kept %s of your income — about your usual %s.", pctS(f.SavingsRate), pctS(avg.SavingsRate))
 	}
-	if soFar {
+	switch {
+	case projected && f.Saved < 0:
+		head, tone = fmt.Sprintf("Heading for %s more spent than earned by month end.", eurS(-f.Saved)), "neutral"
+		hs = append(hs, Highlight{"neutral", "Counting the fixed bills still to come and the usual rest of the month."})
+	case projected:
+		head, tone = fmt.Sprintf("Heading for about %s of your income kept by month end (usual %s).", pctS(f.SavingsRate), pctS(avg.SavingsRate)), "neutral"
+		hs = append(hs, Highlight{"neutral", "Counting the fixed bills still to come and the usual rest of the month."})
+	case soFar:
 		head = "So far: " + head
 	}
 	// A month in progress counts its whole pay against a few days of

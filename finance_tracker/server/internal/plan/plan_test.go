@@ -699,3 +699,39 @@ func TestInMonthRuleStartingMidMonth(t *testing.T) {
 		t.Errorf("first pay of a mid-month rule: %v", r.IncomeBase)
 	}
 }
+
+// December 2026: fixed €2,361.66 + saving €1,200 + spending €3,137.25 (the
+// funds' set-asides and a €436.05 planned present included) = €6,698.91
+// against €6,050 pay. The report says by how much and names the set-asides
+// and the one-off, largest first; a plan within its income says nothing.
+func TestComputeNamesWhatTakesThePlanPastIncome(t *testing.T) {
+	now := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	fixed := line(1, "Fixed", "fixed", []string{"housing"}, 2361.66)
+	save := line(2, "ETF", "saving", []string{"transfer.invest"}, 1200)
+	travel := line(3, "Travel", "spending", []string{"travel"}, 650)
+	travel.Fund, travel.StartMonth = true, "2026-10"
+	transport := line(4, "Transport", "spending", []string{"transport"}, 250)
+	transport.Fund, transport.StartMonth = true, "2026-10"
+	gifts := line(5, "Gifts", "spending", []string{"gifts"}, 0)
+	gifts.Planned = map[string]money.Cents{"2026-12": E(436.05)}
+	gifts.PlannedItems = []plan.PlannedItem{{LineID: 5, Date: "2026-12-12", Amount: E(436.05), Label: "Present", Status: "planned"}}
+	food := line(6, "Food", "spending", []string{"food"}, 3137.25-650-250-436.05)
+	lines := []plan.Budget{fixed, save, travel, transport, gifts, food}
+	r := plan.Compute(lines, nil, "2026-12", now, plan.Settings{IncomeMode: "manual", ManualIncome: E(6050)})
+	if r.OverIncome != E(648.91) {
+		t.Fatalf("over %v (fixed %v saving %v spending %v)", r.OverIncome, r.FixedPlanned, r.SavingPlanned, r.SpendingPlanned)
+	}
+	want := []plan.OverItem{{Name: "Travel", Line: "Travel", Kind: "fund", Amount: E(650)}, {Name: "Present", Line: "Gifts", Kind: "planned", Amount: E(436.05)}, {Name: "Transport", Line: "Transport", Kind: "fund", Amount: E(250)}}
+	if len(r.OverItems) != len(want) {
+		t.Fatalf("items %+v", r.OverItems)
+	}
+	for i := range want {
+		if r.OverItems[i] != want[i] {
+			t.Errorf("item %d %+v, want %+v", i, r.OverItems[i], want[i])
+		}
+	}
+	r = plan.Compute(lines, nil, "2026-12", now, plan.Settings{IncomeMode: "manual", ManualIncome: E(7000)})
+	if r.OverIncome != 0 || r.OverItems != nil {
+		t.Errorf("within income: over %v, items %+v", r.OverIncome, r.OverItems)
+	}
+}

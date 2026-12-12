@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.14.0 — One emergency figure, the plan's overage named, and the month judged at its end
+
+### Emergency fund (Wealth → Independence, Summary, Ask CFO)
+- **One figure everywhere.** The FI page, the summary, the decision check and the AI tools said 4.4 months from all the cash there is, while Home and milestones said 3.0 after what leaves before payday. All of them now say the fund after what leaves before payday and the wish list's set-asides (3.0 months on 12 Dec).
+- **Without the notes.** The emergency card adds a line for the bank alone, without the notes in the Cash account: €2,543, 0.9 months on 12 Dec.
+
+### Plan → Budget
+- **What takes the plan past its income.** "The plan allocates €648.91 more than the income base" now names what weighs most in it: the Travel set-aside €650, Kristina's present €440, Transport €250 and so on.
+
+### Insights → Month review
+- **The month in progress is judged at its end.** On the 12th the savings rate read 82% before the fixed bills on the 17th. The bar now shows "so far" and "by month end ≈ 28%", and the headline says "Heading for about 28% of your income kept by month end" instead of "A strong month".
+
+### Cash flow
+- **"Essential" follows your own mark.** A payment you marked must or optional counts that way in cash flow too, as on the Free money card (December: €543.84 essential, not €410.37). The emergency fund's monthly essentials follow, so its target moves slightly (€8,503 → €8,509).
+
 ## 3.13.3 — Claude shows the app's logo for the connector
 
 ### Claude connector (MCP)

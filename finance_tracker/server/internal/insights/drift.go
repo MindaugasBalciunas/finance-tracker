@@ -68,9 +68,16 @@ func window(txs []ledger.Tx, cats map[string]ledger.Category, salary []plan.Sala
 	for _, f := range CashFlowRange(txs, cats, "month", from+"-01", to+"-31", salary) {
 		w.Income += f.Income
 		w.Spending += f.Spending
-		w.Fixed += f.Essential
 		for k, v := range f.SpendingBy {
 			by[k] += v
+		}
+	}
+	// Essential by the category's flag, not the owner's must/optional marks
+	// (which cash flow follows): older windows have no marks, so marks would
+	// make a year-on-year comparison uneven.
+	for _, t := range txs {
+		if t.Kind == "expense" && !IsRefund(&t) && t.Date >= from+"-01" && t.Date <= to+"-31" && cats[t.Category].Essential {
+			w.Fixed += t.Amount
 		}
 	}
 	return w, by
