@@ -141,7 +141,20 @@ func ForecastFrom(d *sql.DB, now time.Time, horizon int, sc *Scenario) (*Forecas
 	}
 
 	horizonEnd := time.Date(now.Year(), now.Month()+time.Month(horizon)+1, 0, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
-	dated, datedOneOffs, unscheduled := datedItems(d, txs, now, horizonEnd, isFixed, datedOpts{taxMonth: 5}, sc)
+	// What the plan already knows about the months ahead: a trip goal's
+	// planned one-offs (dated in their months, the goal only for the rest),
+	// a planned income tax, and the tax paid in April with the plan.
+	var items []plan.PlannedItem
+	for _, l := range cur.Lines {
+		items = append(items, l.PlannedItems...)
+	}
+	txByID := map[int64]*ledger.Tx{}
+	for i := range txs {
+		txByID[txs[i].ID] = &txs[i]
+	}
+	dated, datedOneOffs, unscheduled := datedItems(d, txs, now, horizonEnd, isFixed, datedOpts{taxMonth: 4,
+		plannedByTag: plan.PlannedByTag(items, func(id int64) *ledger.Tx { return txByID[id] }, thisM),
+		taxPlanned:   taxPlannedYears(items), datePlanned: items}, sc)
 	f.Unscheduled = unscheduled
 	a := Assumptions{Income: cur.IncomeBase, Fixed: cur.FixedPlanned, Saving: cur.SavingPlanned, Everyday: medianCents(ev),
 		OneOffs: max(0, (oneOffs-datedOneOffs)/12)}
@@ -158,6 +171,32 @@ func ForecastFrom(d *sql.DB, now time.Time, horizon int, sc *Scenario) (*Forecas
 		return a.Income
 	}
 	f.Assumed = a
+
+	// Known steps on the fixed and saving lines (child support up from
+	// January, the ETF from June) and the mortgage re-priced at its reset:
+	// history fills in only the variable spending, the plan knows these.
+	loan := loanReset(cur.Lines, wealth.Loans(book, txs, now), thisM)
+	// lineSum is the lines' amount for a month; withLoan adds the re-priced
+	// payment. Today's figures (a.Fixed) never hold the re-price, so the
+	// baseline leaves it out: a reset that starts this month still counts.
+	lineSum := func(kind, m string, withLoan bool) money.Cents {
+		var c money.Cents
+		for _, l := range cur.Lines {
+			if b := l.Budget; b.Kind == kind {
+				c += b.MonthlyShare(b.AmountFor(m))
+				if withLoan && loan.line == b.ID && m >= loan.from {
+					c += loan.extra
+				}
+			}
+		}
+		return c
+	}
+	fixedFor := func(m string) money.Cents {
+		return max(0, a.Fixed+lineSum("fixed", m, true)-lineSum("fixed", thisM, false))
+	}
+	savingFor := func(m string) money.Cents {
+		return max(0, a.Saving+lineSum("saving", m, false)-lineSum("saving", thisM, false))
+	}
 
 	// The scenario, from its month on.
 	changed := a
@@ -197,10 +236,16 @@ func ForecastFrom(d *sql.DB, now time.Time, horizon int, sc *Scenario) (*Forecas
 		m := time.Date(now.Year(), now.Month()+time.Month(i), 1, 0, 0, 0, 0, time.UTC).Format("2006-01")
 		in := a
 		in.Income = incomeFor(m)
+		in.Fixed = fixedFor(m)
+		in.Saving = savingFor(m)
 		if sc != nil && (scFrom == "" || m >= scFrom) {
 			in = changed
 			if !scIncome {
 				in.Income = incomeFor(m)
+			}
+			in.Fixed = fixedFor(m)
+			if sc.Saving == nil {
+				in.Saving = savingFor(m)
 			}
 		}
 		fm := ForecastMonth{Month: m, Income: in.Income, Fixed: in.Fixed, Saving: in.Saving, Everyday: in.Everyday, OneOffs: in.OneOffs, Dated: dated[m]}

@@ -509,3 +509,60 @@ func ItemsIn(items []PlannedItem, lineID int64, ym string) []PlannedItem {
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Date < out[j].Date })
 	return out
 }
+
+// PlannedByTag is what planned one-offs put toward each tag from month
+// `from` on: those still to pay at their amount, and those paid by
+// payments that don't carry the tag (matched by the shop) at what the
+// payments came to — those left cash but aren't in the tag's spending. A
+// trip goal is what its price leaves after this and what is spent under
+// its tag: the Italy trip's balance, lessons, ferry and rental are planned
+// on Travel and Leisure, so €30 of its €2,972 is still to find — not the
+// €2,972 that the wish list, next euro and the history forecast showed.
+// txByID finds a matched payment (nil when unknown).
+func PlannedByTag(items []PlannedItem, txByID func(int64) *ledger.Tx, from string) map[string]money.Cents {
+	out := map[string]money.Cents{}
+	for _, p := range items {
+		for _, tag := range p.Tags {
+			switch {
+			case p.Status == "planned" && p.Month() >= from:
+				out[tag] += p.Amount
+			case p.Status == "matched":
+				for _, id := range p.MatchedTxIDs {
+					if t := txByID(id); t != nil && !hasTagIn(t.Tags, tag) {
+						out[tag] += t.Amount
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func hasTagIn(tags []string, tag string) bool {
+	for _, t := range tags {
+		if t == tag {
+			return true
+		}
+	}
+	return false
+}
+
+// PaidUnderTag is what matched planned one-offs were paid with by payments
+// that carry the tag (so already in the tag's spending): what their lines
+// paid of a trip.
+func PaidUnderTag(items []PlannedItem, txByID func(int64) *ledger.Tx) map[string]money.Cents {
+	out := map[string]money.Cents{}
+	for _, p := range items {
+		if p.Status != "matched" {
+			continue
+		}
+		for _, tag := range p.Tags {
+			for _, id := range p.MatchedTxIDs {
+				if t := txByID(id); t != nil && hasTagIn(t.Tags, tag) {
+					out[tag] += t.Amount
+				}
+			}
+		}
+	}
+	return out
+}

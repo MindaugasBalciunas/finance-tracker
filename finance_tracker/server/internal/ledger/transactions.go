@@ -860,3 +860,37 @@ func SetNeed(e interface {
 	}
 	return nil
 }
+
+// ByIDs reads the given transactions in one query (unknown ids are left
+// out). The goal list reads planned one-offs' matched payments this way.
+func ByIDs(q querier, ids []int64) (map[int64]*Tx, error) {
+	out := map[int64]*Tx{}
+	for len(ids) > 0 {
+		n := min(len(ids), 500)
+		chunk := ids[:n]
+		ids = ids[n:]
+		args := make([]any, len(chunk))
+		marks := make([]string, len(chunk))
+		for i, id := range chunk {
+			args[i], marks[i] = id, "?"
+		}
+		rows, err := q.Query(`SELECT `+txCols+` FROM transactions WHERE id IN (`+strings.Join(marks, ",")+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			t, err := scanTx(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[t.ID] = &t
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}

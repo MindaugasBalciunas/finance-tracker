@@ -67,12 +67,12 @@ func TestTaxYear(t *testing.T) {
 	for _, m := range f.Months {
 		for _, it := range m.Dated {
 			if it.Kind == "tax" {
-				found = m.Month == "2027-05" && it.Amount == E(893.15-240)
+				found = m.Month == "2027-04" && it.Amount == E(893.15-240)
 			}
 		}
 	}
 	if !found {
-		t.Error("the 2026 tax isn't in May 2027")
+		t.Error("the 2026 tax isn't in April 2027 (due with the declaration by 1 May)")
 	}
 }
 

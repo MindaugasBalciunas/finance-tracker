@@ -184,13 +184,14 @@ func TestPlanForecastFollowsTheBudgetLines(t *testing.T) {
 		}
 	}
 
-	// History mode keeps the goal and May for the tax, as before.
+	// History mode keeps the goal, and takes the tax out in April like the
+	// plan (the declaration and payment are due 1 May).
 	h, err := cfo.CompareForecast(d, now, 12, cfo.ModeHistory, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.Baseline.Mode != "history" || !hasTax(month(t, h.Baseline, "2027-05")) {
-		t.Errorf("history mode changed: %+v", month(t, h.Baseline, "2027-05").Dated)
+	if h.Baseline.Mode != "history" || !hasTax(month(t, h.Baseline, "2027-04")) || hasTax(month(t, h.Baseline, "2027-05")) {
+		t.Errorf("history mode tax: Apr %+v May %+v", month(t, h.Baseline, "2027-04").Dated, month(t, h.Baseline, "2027-05").Dated)
 	}
 	found := false
 	for _, it := range month(t, h.Baseline, "2027-03").Dated {
@@ -198,6 +199,19 @@ func TestPlanForecastFollowsTheBudgetLines(t *testing.T) {
 	}
 	if !found {
 		t.Error("history mode lost the goal")
+	}
+	// History fills in only the variable spending: the alimony step from
+	// January, the mortgage re-priced from March and the ETF step from June
+	// are the plan's, as in plan mode.
+	hb := h.Baseline
+	if jan := month(t, hb, "2027-01"); jan.Fixed != hb.Assumed.Fixed+E(67) {
+		t.Errorf("history january fixed %v, want %v + 67", jan.Fixed, hb.Assumed.Fixed)
+	}
+	if feb, mar := month(t, hb, "2027-02"), month(t, hb, "2027-03"); mar.Fixed-feb.Fixed != newPay-E(1361.66) {
+		t.Errorf("history loan reset: feb %v mar %v, want +%v", feb.Fixed, mar.Fixed, newPay-E(1361.66))
+	}
+	if may, jun := month(t, hb, "2027-05"), month(t, hb, "2027-06"); jun.Saving-may.Saving != E(340) {
+		t.Errorf("history ETF step: may %v june %v", may.Saving, jun.Saving)
 	}
 	both, err := cfo.CompareForecast(d, now, 12, cfo.ModeBoth, nil)
 	if err != nil || both.History == nil || both.Baseline.Mode != "plan" {
@@ -868,5 +882,170 @@ func TestPlanForecastDoesNotCountADatedYearlyBillAsMiss(t *testing.T) {
 	}
 	if x := lineIn(month(t, f, "2027-01"), "Unplanned extras"); x.Amount != 0 {
 		t.Errorf("the dated yearly bill counted as miss too: %+v", x)
+	}
+}
+
+// A trip goal's planned one-offs are part of it: plan mode spends them on
+// their lines, history mode dates them in their months, and only the rest
+// is the goal's — in the forecasts (still to pay: price − spent − planned)
+// and on the wish list and next euro (still to save: price − saved −
+// planned; spending under the tag comes out of what was saved). Italy was
+// €2,972 in March in history mode and next euro, €30 in plan mode.
+func TestATripsPlannedOneOffsComeOffItsGoalEverywhere(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	Bal(t, d, "swed", "2026-12-05", 6000)
+	travel := planLine(t, d, plan.Budget{Name: "Travel", Kind: "spending", Categories: []string{"travel"}, Fund: true, StartMonth: "2026-11", Amount: E(650)})
+	tag := "trip:italy-ski-2027"
+	Tx(t, d, ledger.Tx{Date: "2026-11-20", Amount: E(380), Category: "shopping.clothing", Tags: []string{tag}, AccountID: "swed"})
+	for _, p := range []plan.PlannedItem{
+		{LineID: travel.ID, Date: "2027-01-10", Amount: E(1636), Label: "Novaturas balance", Category: "travel", Tags: []string{tag}},
+		{LineID: travel.ID, Date: "2027-02", Amount: E(650), Label: "Ferry and lift pass", Category: "travel", Tags: []string{tag}},
+		{LineID: travel.ID, Date: "2027-03-01", Amount: E(470), Label: "Rentals", Category: "travel", Tags: []string{tag}},
+		{LineID: travel.ID, Date: "2027-02", Amount: E(99), Label: "Not this trip", Category: "travel"},
+	} {
+		p := p
+		if err := plan.SavePlanned(d, &p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ski := goals.Goal{Name: "Italy skiing", Target: E(3352), TargetDate: "2027-03-06", Tag: tag, Status: "active"}
+	if err := goals.Save(d, &ski); err != nil {
+		t.Fatal(err)
+	}
+	const rest = 3352 - 380 - 1636 - 650 - 470 // €216
+
+	goalNow := func() goals.Goal {
+		gs, err := goals.ListAt(d, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range gs {
+			if g.ID == ski.ID {
+				return g
+			}
+		}
+		t.Fatal("goal gone")
+		return goals.Goal{}
+	}
+	if g := goalNow(); g.Planned != E(2756) || g.Remaining != E(3352-2756) {
+		t.Errorf("goal planned %v remaining %v", g.Planned, g.Remaining)
+	}
+	goalIn := func(fm cfo.ForecastMonth) (c money.Cents) {
+		for _, it := range fm.Dated {
+			if it.Kind == "goal" {
+				c += it.Amount
+			}
+		}
+		return c
+	}
+	p, err := cfo.CompareForecast(d, now, 12, cfo.ModePlan, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := goalIn(month(t, p.Baseline, "2027-03")); got != E(rest) {
+		t.Errorf("plan mode march goal %v, want %v", got, E(rest))
+	}
+	h, err := cfo.CompareForecast(d, now, 12, cfo.ModeHistory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for m, want := range map[string]float64{"2027-01": 1636, "2027-02": 650, "2027-03": 470 + rest} {
+		if got := goalIn(month(t, h.Baseline, m)); got != E(want) {
+			t.Errorf("history %s goal %v, want %v (%+v)", m, got, E(want), month(t, h.Baseline, m).Dated)
+		}
+	}
+	// An overdue planned one-off never matched is not counted (same window
+	// as the forecasts: from this month on).
+	old := plan.PlannedItem{LineID: travel.ID, Date: "2026-10", Amount: E(400), Label: "Old deposit", Category: "travel", Tags: []string{tag}}
+	if err := plan.SavePlanned(d, &old); err != nil {
+		t.Fatal(err)
+	}
+	if g := goalNow(); g.Planned != E(2756) {
+		t.Errorf("an overdue item counted: planned %v", g.Planned)
+	}
+	// Leaving the goal out of a what-if leaves its planned one-offs out too.
+	s, err := cfo.CompareForecast(d, now, 12, cfo.ModeHistory, &cfo.Scenario{SkipGoals: []int64{ski.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := goalIn(month(t, s.Scenario, "2027-01")); got != 0 {
+		t.Errorf("skipped goal still dated in january: %v", got)
+	}
+}
+
+// Paying a planned one-off with a payment under the trip's tag doesn't put
+// it back on what the goal still needs: the €1,636 balance matched in
+// January was the line's money, as it was while planned. The forecast
+// counts it as spent instead, and its March remainder doesn't move.
+func TestMatchingATripsPlannedOneOffKeepsTheGoalWhereItWas(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	Bal(t, d, "swed", "2026-12-05", 6000)
+	travel := planLine(t, d, plan.Budget{Name: "Travel", Kind: "spending", Categories: []string{"travel"}, Fund: true, StartMonth: "2026-11", Amount: E(650)})
+	tag := "trip:italy-ski-2027"
+	bal := plan.PlannedItem{LineID: travel.ID, Date: "2026-12-04", Amount: E(1636), Label: "Novaturas balance", Category: "travel", Tags: []string{tag}}
+	if err := plan.SavePlanned(d, &bal); err != nil {
+		t.Fatal(err)
+	}
+	ski := goals.Goal{Name: "Italy skiing", Target: E(3352), TargetDate: "2027-03-06", Tag: tag, Status: "active"}
+	if err := goals.Save(d, &ski); err != nil {
+		t.Fatal(err)
+	}
+	read := func() goals.Goal {
+		gs, err := goals.ListAt(d, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return gs[0]
+	}
+	marchGoal := func() (c money.Cents) {
+		f, err := cfo.CompareForecast(d, now, 6, cfo.ModePlan, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, it := range month(t, f.Baseline, "2027-03").Dated {
+			if it.Kind == "goal" {
+				c += it.Amount
+			}
+		}
+		return c
+	}
+	before, beforeMar := read().Remaining, marchGoal()
+	if before != E(3352-1636) || beforeMar != E(3352-1636) {
+		t.Fatalf("before: remaining %v march %v", before, beforeMar)
+	}
+	paid := Tx(t, d, ledger.Tx{Date: "2026-12-04", Amount: E(1636), Category: "travel", Merchant: "Novaturas", Tags: []string{tag}, AccountID: "swed"})
+	if _, err := plan.Match(d, bal.ID, []int64{paid.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if g := read(); g.Remaining != before || g.Spent != E(1636) || g.Planned != 0 {
+		t.Errorf("after matching: remaining %v (was %v) spent %v planned %v", g.Remaining, before, g.Spent, g.Planned)
+	}
+	if got := marchGoal(); got != beforeMar {
+		t.Errorf("forecast march goal moved %v → %v", beforeMar, got)
+	}
+}
+
+// A mortgage reset whose first new payment falls in the current month still
+// re-prices history mode, as it does the plan.
+func TestHistoryModeKeepsAResetThatStartsThisMonth(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2027, 3, 5, 12, 0, 0, 0, time.UTC)
+	setLoan(t, d, `{"base_rate":2.65,"margin":1.3,"monthly_payment":1361.66,"payment_day":17,"rate_reset_date":"2027-03-10","end_date":"2052-07-17","forecast_base_rate":3.07}`)
+	Bal(t, d, "mortgage", "2027-02-18", -261000)
+	Bal(t, d, "swed", "2027-03-05", 6000)
+	planLine(t, d, plan.Budget{Name: "Loan payments", Kind: "fixed", Categories: []string{"transfer.debt"}, Amount: E(1361.66)})
+	p, err := cfo.CompareForecast(d, now, 4, cfo.ModePlan, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := cfo.CompareForecast(d, now, 4, cfo.ModeHistory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pa, ha := month(t, p.Baseline, "2027-04"), month(t, h.Baseline, "2027-04")
+	if pa.Fixed == E(1361.66) || ha.Fixed != pa.Fixed {
+		t.Errorf("april fixed: plan %v history %v", pa.Fixed, ha.Fixed)
 	}
 }

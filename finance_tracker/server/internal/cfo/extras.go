@@ -86,5 +86,6 @@ func unplannedExtras(txs []ledger.Tx, lines []plan.Budget, datedBills map[string
 		Source: fmt.Sprintf("history: half of the %s a month real months ran over the plan (last %d months)", eurN(miss/money.Cents(n)), n)}
 }
 
-func isTax(cat string) bool { return cat == "finance.taxes" || len(cat) > 14 && cat[:14] == "finance.taxes." }
-
+func isTax(cat string) bool {
+	return cat == "finance.taxes" || len(cat) > 14 && cat[:14] == "finance.taxes."
+}

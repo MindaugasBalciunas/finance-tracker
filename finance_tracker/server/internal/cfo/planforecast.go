@@ -127,36 +127,12 @@ func PlanForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario, o PlanOpt
 	for i := range txs {
 		txByID[txs[i].ID] = &txs[i]
 	}
-	byTag := map[string]money.Cents{}
-	taxPlanned := map[int]bool{}
+	var items []plan.PlannedItem
 	for _, l := range cur.Lines {
-		for _, p := range l.PlannedItems {
-			if p.Status == "skipped" {
-				continue
-			}
-			for _, tag := range p.Tags {
-				switch {
-				case p.Status == "planned" && p.Month() >= thisM:
-					byTag[tag] += p.Amount
-				case p.Status == "matched":
-					// Paid by payments without the tag (matched by the shop):
-					// gone from cash but not in the goal's spent — count them.
-					for _, id := range p.MatchedTxIDs {
-						if t := txByID[id]; t != nil && !hasTag(t.Tags, tag) {
-							byTag[tag] += t.Amount
-						}
-					}
-				}
-			}
-			// The income tax itself: category finance.taxes, due with the
-			// declaration (April–May). Property or car tax at other times,
-			// or anything uncategorised, leaves the estimate in.
-			if m := p.Month(); p.Category == "finance.taxes" && len(m) == 7 && (m[5:] == "04" || m[5:] == "05") {
-				y, _ := strconv.Atoi(m[:4])
-				taxPlanned[y-1] = true
-			}
-		}
+		items = append(items, l.PlannedItems...)
 	}
+	byTag := plan.PlannedByTag(items, func(id int64) *ledger.Tx { return txByID[id] }, thisM)
+	taxPlanned := taxPlannedYears(items)
 	// A goal linked to a line that isn't a fund is paid by that line's
 	// monthly amount, already in each month: it isn't added again.
 	linkedMonthly := map[int64]bool{}
@@ -682,4 +658,18 @@ func tripTagged(tags []string) bool {
 		}
 	}
 	return false
+}
+
+// taxPlannedYears: the years whose income tax a planned one-off stands for
+// — category finance.taxes, due with the declaration (April–May). Property
+// or car tax at other times, or anything uncategorised, leaves the estimate in.
+func taxPlannedYears(items []plan.PlannedItem) map[int]bool {
+	out := map[int]bool{}
+	for _, p := range items {
+		if m := p.Month(); p.Status != "skipped" && p.Category == "finance.taxes" && len(m) == 7 && (m[5:] == "04" || m[5:] == "05") {
+			y, _ := strconv.Atoi(m[:4])
+			out[y-1] = true
+		}
+	}
+	return out
 }

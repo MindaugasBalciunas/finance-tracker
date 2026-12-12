@@ -17,7 +17,9 @@ type Goal = { id: number; name: string; target: number; priority: number; target
   saved: number; remaining: number; eta?: string; per_month?: number; outlook?: { tone: 'good' | 'warn' | 'bad'; text: string; gap?: number }
   held?: { account_id: string; name: string; amount: number }[] | null
   /** The budget line whose fund pays for it (0 = the month's left over). */
-  funding_line_id: number; fund?: { line_id: number; line: string; held: number; contribution: number } }
+  funding_line_id: number; fund?: { line_id: number; line: string; held: number; contribution: number }
+  /** Planned one-offs under its tag, paid by their lines: off what it still needs. */
+  planned?: number }
 /** A savings account and what the wish list has set aside in it. */
 type Pot = { account_id: string; name: string; balance: number; set_aside: number; free: number }
 type MonthFlow = { month: string; income: number; invested: number; spending: number; left_over: number; funded: number; available: number; complete: boolean }
@@ -232,7 +234,10 @@ function GoalCard({ g, rank, first, last, onUp, onDown, onOpen }: { g: Goal; ran
   const full = priced && g.remaining <= 0
   // A goal paid from a budget line's fund: what is covered is the price
   // less what it still needs (spent under its tag + its part of the fund).
-  const have = g.fund ? g.target - g.remaining : g.saved
+  // A trip with planned one-offs: those are paid by their lines, so they
+  // count as covered too, and saved + planned + to go adds up to the price.
+  const planned = (g.planned ?? 0) > 0
+  const have = g.fund || planned ? g.target - g.remaining : g.saved
   return (
     <section className="card flex items-stretch gap-2 p-3 pl-2">
       <div className="flex flex-col items-center justify-between">
@@ -250,9 +255,9 @@ function GoalCard({ g, rank, first, last, onUp, onDown, onOpen }: { g: Goal; ran
         ) : (<>
         <Meter value={have} max={g.target} goal className="mt-2 h-2" />
         <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
-          <span className="tnum text-ink2">{eur(have)} {g.fund ? 'covered' : 'saved'}{!full && <span className="text-muted"> · {eur(g.remaining)} to go</span>}</span>
+          <span className="tnum text-ink2">{eur(have)} {g.fund || planned ? 'covered' : 'saved'}{!full && <span className="text-muted"> · {eur(g.remaining)} to go</span>}</span>
           <span className={clsx('tnum', full ? 'text-good' : 'text-muted')}>
-            {full ? 'ready to buy' : g.eta ? `funded ≈ ${monthLabel(g.eta)}` : 'needs a month with money left'}
+            {full ? (planned ? 'covered by its plan' : 'ready to buy') : g.eta ? `funded ≈ ${monthLabel(g.eta)}` : 'needs a month with money left'}
           </span>
         </div>
         </>)}
@@ -261,6 +266,9 @@ function GoalCard({ g, rank, first, last, onUp, onDown, onOpen }: { g: Goal; ran
         )}
         {g.fund && (
           <div className="mt-0.5 text-[11px] text-muted"><Icon name="piggy" size={11} className="mr-0.5 inline" />{eur(g.fund.held)} in the {g.fund.line} fund · it adds {eur(g.fund.contribution)} a month</div>
+        )}
+        {(g.planned ?? 0) > 0 && (
+          <div className="mt-0.5 text-[11px] text-muted"><Icon name="calendar" size={11} className="mr-0.5 inline" /><b className="tnum text-ink2">{eur(g.planned ?? 0)}</b> of it is planned one-offs on its lines</div>
         )}
         {g.tag && !g.fund && (g.spent ?? 0) !== 0 && (
           <div className="mt-0.5 text-[11px] text-muted">spent so far <b className="tnum text-ink2">{eur(g.spent ?? 0)}</b> · {g.saved >= (g.spent ?? 0) ? `${eur(g.saved - (g.spent ?? 0))} of the savings left` : `${eur((g.spent ?? 0) - g.saved)} more than saved`}</div>

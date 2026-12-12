@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.12.0 — A trip's planned costs come off its goal everywhere, and history mode knows the plan's steps
+
+### Plan → Wish list, next euro
+- **A trip goal is what its planned one-offs don't cover.** The Italy trip's balance, lessons, ferry and rental are planned on Travel and Leisure under its tag, so its lines pay them. The wish list and next euro said €2,972 still to save; they now say €30, the same as the forecast. The card shows "€2,942 of it is planned one-offs on its lines". Paying one of them later doesn't put it back on the goal. One-offs from earlier months that were never matched, and ones on archived lines, don't count.
+
+### Plan → Forecast → History
+- **History mode follows the plan's known steps.** It still takes everyday and one-off spending from the past year. Fixed costs and saving now step like the budget: alimony €1,067 from January, the loan from March (re-priced at the reset, as in plan mode), the ETF at €1,540 from June. Before, it kept €2,362 of fixed costs every month.
+- **A trip leaves in the months it is planned.** The Italy trip comes out in January (€1,822), February (€650) and March (€470 + €30), not as €2,972 in March.
+- **Income tax in April,** like the plan: the declaration and payment are due 1 May.
+- With past spending and the June ETF raise, history mode's lowest point is now about −€800 in November 2027 (it showed €1,745). The stress test starts from history mode, so its months move too.
+
 ## 3.11.2 — IBKR connects again
 
 ### Settings → Banks → Interactive Brokers

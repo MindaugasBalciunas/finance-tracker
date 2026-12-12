@@ -15,9 +15,8 @@ import (
 
 // datedOpts is how the two forecasts differ on dated items.
 type datedOpts struct {
-	// taxMonth: the month income tax is paid in. The declaration is due
-	// 1 May; the plan forecast takes it out in April so the money is there
-	// before the deadline, the history forecast keeps May.
+	// taxMonth: the month income tax is paid in. The declaration and the
+	// payment are due 1 May, so both forecasts take it out in April.
 	taxMonth int
 	// plannedByTag: planned one-offs still to pay, by tag. A goal carrying
 	// the tag is added only for what they don't cover (plan forecast).
@@ -28,6 +27,11 @@ type datedOpts struct {
 	// linkedMonthly: monthly (non-fund) spending lines; a goal linked to one
 	// is paid by its monthly amount and isn't added again.
 	linkedMonthly map[int64]bool
+	// datePlanned: the history forecast has no lines to carry planned
+	// one-offs, so a trip goal's still-to-pay ones (the Italy balance in
+	// January, the ferry in February) are dated in their own months, as
+	// part of the goal; plannedByTag then leaves only the rest for its date.
+	datePlanned []plan.PlannedItem
 }
 
 // datedItems are what has a date in the horizon: yearly and quarterly bills
@@ -117,7 +121,7 @@ func datedItems(d *sql.DB, txs []ledger.Tx, now time.Time, horizonEnd string, co
 		}
 	}
 	var unscheduled []ForecastItem
-	if gs, err := goals.List(d); err == nil {
+	if gs, err := goals.ListAt(d, now); err == nil {
 		for _, g := range gs {
 			left := g.Target - g.Spent
 			if g.Tag != "" {
@@ -135,6 +139,18 @@ func datedItems(d *sql.DB, txs []ledger.Tx, now time.Time, horizonEnd string, co
 				m = thisM
 			}
 			dated[m] = append(dated[m], ForecastItem{ID: g.ID, Label: g.Name, Kind: "goal", Amount: left})
+		}
+		for _, g := range gs {
+			if g.Status != "active" || g.Tag == "" || skip[g.ID] || o.linkedMonthly[g.FundingLineID] {
+				continue
+			}
+			for _, p := range o.datePlanned {
+				m := p.Month()
+				if p.Status != "planned" || m < thisM || m+"-01" > horizonEnd || !hasTag(p.Tags, g.Tag) {
+					continue
+				}
+				dated[m] = append(dated[m], ForecastItem{ID: g.ID, Label: g.Name + ": " + p.Label, Kind: "goal", Amount: p.Amount})
+			}
 		}
 	}
 	return dated, datedOneOffs, unscheduled

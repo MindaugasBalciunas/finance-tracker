@@ -32,8 +32,13 @@ type Goal struct {
 	URL        string      `json:"url"`
 	// Tag trip:<name> makes the goal a planned trip: spending tagged with it
 	// (flights booked early, then the trip) is Spent against what was saved.
-	Tag       string      `json:"tag"`
-	Spent     money.Cents `json:"spent,omitempty"`
+	Tag   string      `json:"tag"`
+	Spent money.Cents `json:"spent,omitempty"`
+	// Planned: planned one-offs carrying the tag (the Italy balance,
+	// lessons, ferry and rental on Travel and Leisure). Their lines pay
+	// them, so they come off what the goal still needs (still to save here,
+	// still to pay in the forecasts: the same planned one-offs in both).
+	Planned   money.Cents `json:"planned,omitempty"`
 	Status    string      `json:"status"` // active | bought (done; travelled for a trip) | dropped
 	DoneOn    string      `json:"done_on"`
 	Saved     money.Cents `json:"saved"`
@@ -101,7 +106,10 @@ type Move struct {
 }
 
 // List returns every goal: active ones by priority, then bought/dropped.
-func List(d *sql.DB) ([]Goal, error) {
+func List(d *sql.DB) ([]Goal, error) { return ListAt(d, time.Now()) }
+
+// ListAt is List with the clock: planned one-offs count from now's month.
+func ListAt(d *sql.DB, now time.Time) ([]Goal, error) {
 	rows, err := d.Query(`SELECT g.id,g.name,g.target,g.priority,g.target_date,g.note,g.url,g.tag,g.status,g.done_on,g.funding_line_id,
 		COALESCE((SELECT SUM(amount) FROM goal_moves m WHERE m.goal_id=g.id),0)
 		FROM goals g ORDER BY g.status='active' DESC, g.priority, g.id`)
@@ -128,7 +136,57 @@ func List(d *sql.DB) ([]Goal, error) {
 	for i := range out {
 		out[i].Held = held[out[i].ID]
 	}
-	// Trips: what has been spent under the tag so far (expenses − refunds).
+	// Trips: what has been spent under the tag so far (expenses − refunds),
+	// and what planned one-offs under it will pay.
+	goalTags := map[string]bool{}
+	for _, g := range out {
+		if g.Tag != "" {
+			goalTags[g.Tag] = true
+		}
+	}
+	var items []plan.PlannedItem
+	if len(goalTags) > 0 {
+		all, err := plan.ListPlanned(d)
+		if err != nil {
+			return nil, err
+		}
+		live, err := plan.List(d, false) // archived lines pay nothing any more
+		if err != nil {
+			return nil, err
+		}
+		onLine := map[int64]bool{}
+		for _, b := range live {
+			onLine[b.ID] = true
+		}
+		for _, p := range all {
+			if !onLine[p.LineID] {
+				continue
+			}
+			for _, t := range p.Tags {
+				if goalTags[t] {
+					items = append(items, p)
+					break
+				}
+			}
+		}
+	}
+	// Matched payments, read once: only those of items under a goal's tag.
+	var ids []int64
+	for _, p := range items {
+		if p.Status == "matched" {
+			ids = append(ids, p.MatchedTxIDs...)
+		}
+	}
+	paid, err := ledger.ByIDs(d, ids)
+	if err != nil {
+		return nil, err
+	}
+	txByID := func(id int64) *ledger.Tx { return paid[id] }
+	// The same window as the forecasts: this month on. One overdue and
+	// never matched is no longer counted (the trip has spent under its tag
+	// by then, or the item is stale).
+	byTag := plan.PlannedByTag(items, txByID, now.Format("2006-01"))
+	paidByTag := plan.PaidUnderTag(items, txByID)
 	for i := range out {
 		if out[i].Tag == "" {
 			continue
@@ -145,6 +203,12 @@ func List(d *sql.DB) ([]Goal, error) {
 				out[i].Spent -= t.Amount
 			}
 		}
+		out[i].Planned = byTag[out[i].Tag]
+		// A planned one-off paid under the tag was its line's money too: it
+		// stays off what is still to save (the Novaturas balance matched in
+		// January doesn't put €1,636 back on). A fund-linked goal counts
+		// Spent instead (linkFunds).
+		out[i].Remaining = max(0, out[i].Remaining-out[i].Planned-paidByTag[out[i].Tag])
 	}
 	return out, nil
 }
@@ -407,7 +471,7 @@ func Build(d *sql.DB, ym string, now time.Time) (*Plan, error) {
 	if _, err := time.Parse("2006-01", ym); err != nil {
 		return nil, errors.New("month is YYYY-MM")
 	}
-	gs, err := List(d)
+	gs, err := ListAt(d, now)
 	if err != nil {
 		return nil, err
 	}
@@ -578,7 +642,7 @@ func linkFunds(d *sql.DB, gs []Goal, now time.Time) (map[int64]plan.Line, error)
 		l := lines[g.FundingLineID]
 		// Money already set aside for it (a month's left over put in before
 		// the link) still counts.
-		need := max(0, g.Target-g.Spent-g.Saved)
+		need := max(0, g.Target-g.Spent-g.Saved-g.Planned)
 		held := min(avail[l.ID], need)
 		avail[l.ID] -= held
 		g.Remaining = need - held
@@ -661,7 +725,7 @@ func plannedFrom(b plan.Budget, from, to string) money.Cents {
 // Linked returns the goals paid from a budget line's fund, with what they
 // hold of it — the forecast takes that money out in the goal's month.
 func Linked(d *sql.DB, now time.Time) ([]Goal, error) {
-	gs, err := List(d)
+	gs, err := ListAt(d, now)
 	if err != nil {
 		return nil, err
 	}
