@@ -279,6 +279,7 @@ func TestMCPConnector(t *testing.T) {
 		{"get_month_review", map[string]any{"month": "2026-09"}, `"month":"2026-09"`},
 		{"get_bank_inbox", nil, `[`},
 		{"get_tax", map[string]any{"year": 2025}, `"year":2025`},
+		{"get_forecast_accuracy", nil, `"cash"`},
 		{"get_fun_facts", map[string]any{"from": "2026-01-01", "to": "2026-12-31"}, `{`},
 		{"get_net_worth_movement", map[string]any{"from": "2026-01-01"}, `[`},
 		{"set_trip_dates", map[string]any{"tag": "trip:rome", "start": "2026-06-23", "end": "2026-06-27"}, `"trip:rome"`},

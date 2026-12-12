@@ -33,6 +33,12 @@ type Forecast struct {
 	Invested    money.Cents     `json:"invested"`              // saving lines over the horizon (money moved to investments)
 	Unscheduled []ForecastItem  `json:"unscheduled,omitempty"` // goals with no date — not in the projection
 	Compare     []LineCompare   `json:"compare,omitempty"`     // plan mode: each spending line's plan beside its past
+	// Band: how the range around the line was made; LowestLow and
+	// BelowFloorLow are the lowest P10 month-end and its first month under
+	// the emergency target (1 in 10 months like the past year's go there).
+	Band          string      `json:"band,omitempty"`
+	LowestLow     money.Cents `json:"lowest_low,omitempty"`
+	BelowFloorLow string      `json:"below_floor_low,omitempty"`
 }
 
 type Assumptions struct {
@@ -59,6 +65,10 @@ type ForecastMonth struct {
 	Dated    []ForecastItem `json:"dated,omitempty"`    // yearly bills, goals, scenario purchases
 	Net      money.Cents    `json:"net"`
 	End      money.Cents    `json:"end"` // cash at month end
+	// EndLow / EndHigh: the 10th and 90th percentile of month-end cash
+	// (plan mode, when a year of misses is known) — see addBand.
+	EndLow  *money.Cents `json:"end_low,omitempty"`
+	EndHigh *money.Cents `json:"end_high,omitempty"`
 }
 
 type ForecastItem struct {

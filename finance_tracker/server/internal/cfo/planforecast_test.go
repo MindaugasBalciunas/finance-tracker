@@ -1049,3 +1049,44 @@ func TestHistoryModeKeepsAResetThatStartsThisMonth(t *testing.T) {
 		t.Errorf("april fixed: plan %v history %v", pa.Fixed, ha.Fixed)
 	}
 }
+
+// The range around the plan forecast: how far the past year's months spread
+// around their average miss. Ten months missed by €100 (food) and two by
+// €700 (a trip): the average is €200, so a future month is €100 under it or
+// €500 over, one in six a trip. Over December's last 20 days (scaled),
+// January and February, the 10th percentile is no trip (€264.52 better than
+// the line) and the 90th one trip in a full month (€335.48 worse).
+func TestPlanForecastHasARangeFromThePastYearsMisses(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	planLine(t, d, plan.Budget{Name: "Food", Kind: "spending", Categories: []string{"food"}, Amount: E(300)})
+	for m := 1; m <= 12; m++ {
+		ym := now.AddDate(0, -m, 0).Format("2006-01")
+		Tx(t, d, ledger.Tx{Date: ym + "-05", Amount: E(400), Category: "food.groceries", AccountID: "swed"})
+	}
+	Tx(t, d, ledger.Tx{Date: "2026-05-20", Amount: E(600), Category: "travel.flights", AccountID: "swed"})
+	Tx(t, d, ledger.Tx{Date: "2026-09-20", Amount: E(600), Category: "travel.flights", AccountID: "swed"})
+	f, err := cfo.PlanForecast(d, now, 3, nil, cfo.PlanOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	feb := month(t, f, "2027-02")
+	near := func(a, b money.Cents) bool { return a-b <= 1 && b-a <= 1 }
+	if feb.EndLow == nil || feb.EndHigh == nil || !near(*feb.EndLow, feb.End-E(335.48)) || !near(*feb.EndHigh, feb.End+E(264.52)) {
+		t.Fatalf("february range %v–%v around %v", feb.EndLow, feb.EndHigh, feb.End)
+	}
+	if f.LowestLow > f.Lowest || f.Band == "" {
+		t.Errorf("lowest low %v lowest %v band %q", f.LowestLow, f.Lowest, f.Band)
+	}
+	again, _ := cfo.PlanForecast(d, now, 3, nil, cfo.PlanOptions{})
+	for i := range f.Months {
+		if *f.Months[i].EndLow != *again.Months[i].EndLow {
+			t.Error("the range changes between runs")
+		}
+	}
+	// Without a year of misses there is no range.
+	none, _ := cfo.PlanForecast(d, now, 3, nil, cfo.PlanOptions{NoExtras: true})
+	if none.Months[0].EndLow != nil || none.Band != "" {
+		t.Error("a range without the misses")
+	}
+}

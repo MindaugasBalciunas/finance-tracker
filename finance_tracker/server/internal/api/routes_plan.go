@@ -33,6 +33,10 @@ func (s *Server) planRoutes() {
 	// (from the past year's averages) | both (the plan, history beside it).
 	// A what-if comes as ?scenario=<json> too: it only computes, so the
 	// read-only MCP tools (GET) can compare one with the baseline.
+	// The forecast held to what happened (kept snapshots, see SnapshotForecasts).
+	s.handle("GET /api/forecast/accuracy", func(w http.ResponseWriter, r *http.Request) (any, error) {
+		return cfo.ForecastAccuracy(s.DB, time.Now())
+	})
 	s.handle("GET /api/forecast", func(w http.ResponseWriter, r *http.Request) (any, error) {
 		raw := r.URL.Query().Get("scenario")
 		if raw == "" {

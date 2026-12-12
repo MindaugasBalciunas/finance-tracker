@@ -38,6 +38,10 @@ type Server struct {
 	// Daily is where the dip plan gets daily prices (market.Daily unless a
 	// test swaps in a fake, so route tests never reach Yahoo).
 	Daily func(symbol string) (*market.Series, error)
+	// History and ToEUR price a broker account carried forward on sync
+	// (market.History and live FX unless a test swaps in fakes).
+	History func(ticker, rng string) ([]market.HistoryPoint, error)
+	ToEUR   func(amount float64, cur string) float64
 
 	OAuth     *oauth.Server // connected AI apps (routes_mcp.go)
 	PublicURL string        // the app's public address for them; empty = from the request

@@ -346,6 +346,19 @@ CREATE TABLE budget_amounts_v25 (
 INSERT INTO budget_amounts_v25(budget_id, from_month, amount) SELECT budget_id, from_month, amount FROM budget_amounts;
 DROP TABLE budget_amounts;
 ALTER TABLE budget_amounts_v25 RENAME TO budget_amounts;`,
+	// 26: what the forecast said each day, so it can be held to it: once a
+	// month is over, its month-end cash and the month's projected left are
+	// compared with what really happened (Plan → Forecast, get_forecast_accuracy).
+	`CREATE TABLE IF NOT EXISTS forecast_snapshots (
+    date           TEXT NOT NULL,        -- the day the forecast was made, YYYY-MM-DD
+    mode           TEXT NOT NULL CHECK (mode IN ('plan','history')),
+    month          TEXT NOT NULL,        -- the month predicted, YYYY-MM
+    end_cash       INTEGER NOT NULL,     -- cents: cash predicted at its end
+    end_low        INTEGER,              -- cents: 10th percentile (plan mode)
+    end_high       INTEGER,              -- cents: 90th percentile
+    projected_left INTEGER,              -- cents: Home's projected left, for the month the forecast was made in
+    PRIMARY KEY (date, mode, month)
+);`,
 }
 
 // Open opens (creating if needed) the database at path and brings the schema

@@ -22,7 +22,7 @@ import (
 const Format = "finance-tracker-backup"
 
 // Tables in dependency order (parents first).
-var tables = []string{"settings", "accounts", "categories", "balances", "balance_log", "transactions", "rules", "budgets", "budget_amounts", "planned_items", "trades", "recurring_items", "goals", "goal_moves", "trip_dates", "trip_history", "decisions", "optional_verdicts",
+var tables = []string{"settings", "accounts", "categories", "balances", "balance_log", "transactions", "rules", "budgets", "budget_amounts", "planned_items", "trades", "recurring_items", "goals", "goal_moves", "trip_dates", "trip_history", "decisions", "optional_verdicts", "forecast_snapshots",
 	"bank_connections", "bank_accounts", "bank_inbox", "webauthn_credentials", "ai_messages", "ai_spend", "ai_topups",
 	"oauth_clients", "oauth_grants"}
 

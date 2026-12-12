@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.13.0 — Revolut Stocks follows prices, the forecast has a range, and it keeps score
+
+### Wealth → net worth
+- **A broker account you value by hand follows its shares.** Revolut Stocks was €6,592 from your 8 December reading while its shares were worth about €7,130. Each sync now moves it by what its positions gained or lost since your last reading (buys and sales since then included, in euros), so net worth and its daily move follow the market. Your reading stays the starting point: type a new one and it counts from there. A transfer in or out, even one dated a few days back, still moves it. IBKR, which reports its own value, is left alone, and a reading over 80 days old is no longer carried forward. The "not updated" note still goes by your last real reading.
+
+### Plan → Forecast
+- **A range around the line.** Plan mode shades where month-end cash lands in 8 futures out of 10 if the months ahead spread like the past year's around the plan. The heading says how low 1 in 10 goes: on today's data about −€670 by October 2027, with the line at €4,100.
+- **The forecast keeps score.** Every day, the first sync keeps what the forecast says. Once a month is over, Ask CFO and connected apps can see how far off it was (`get_forecast_accuracy`): by mode and by how many months ahead, on average and either way, plus how often the real month-end landed inside the range, and how Home's "projected left" compared with what the month really left. It starts empty and fills from today.
+
+**After updating:** nothing to do. The app keeps the forecasts in a new table that backups include.
+
 ## 3.12.0 — A trip's planned costs come off its goal everywhere, and history mode knows the plan's steps
 
 ### Plan → Wish list, next euro

@@ -265,6 +265,7 @@ func PlanForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario, o PlanOpt
 		return fm
 	}
 
+	var misses []money.Cents
 	if !o.NoExtras {
 		// Yearly and quarterly bills the forecast dates on their own (no line
 		// covers them) are left out of the miss, or they'd count twice.
@@ -276,7 +277,7 @@ func PlanForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario, o PlanOpt
 				}
 			}
 		}
-		extras = unplannedExtras(txs, active, datedBills, now, month)
+		extras, misses = unplannedExtras(txs, active, datedBills, now, month)
 	}
 
 	cash := f.Cash
@@ -393,6 +394,7 @@ func PlanForecast(d *sql.DB, now time.Time, horizon int, sc *Scenario, o PlanOpt
 		}
 		f.Months = append(f.Months, fm)
 	}
+	addBand(f, misses, restShare)
 	if horizon == 1 {
 		f.Assumed = Assumptions{Income: f.Months[0].Income, Fixed: f.Months[0].Fixed, Saving: f.Months[0].Saving, Spending: f.Months[0].Spending, Other: f.Months[0].Other}
 	}

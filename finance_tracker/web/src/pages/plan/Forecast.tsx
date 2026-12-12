@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { api } from '../../lib/api'
 import type { PlanSettings } from '../../lib/types'
 import { addMonths, eur, eurk, monthLabel, thisMonth } from '../../lib/format'
@@ -11,11 +11,13 @@ import { Icon } from '../../components/Icon'
 
 type Item = { id?: number; label: string; kind: 'bill' | 'yearly' | 'tax' | 'goal' | 'fund' | 'purchase'; month?: string; amount: number }
 type PlanAmount = { name: string; kind: 'fixed' | 'saving' | 'spending' | 'other'; amount: number; source: string }
-type Month = { month: string; income: number; fixed: number; saving: number; everyday: number; one_offs: number; spending?: number; other?: number; lines?: PlanAmount[] | null; dated?: Item[] | null; net: number; end: number }
+type Month = { month: string; income: number; fixed: number; saving: number; everyday: number; one_offs: number; spending?: number; other?: number; lines?: PlanAmount[] | null; dated?: Item[] | null; net: number; end: number; end_low?: number; end_high?: number }
 type LineCompare = { name: string; plan: number; history: number; diff: number }
 type Forecast = {
   mode: 'plan' | 'history'; compare?: LineCompare[] | null
   start: string; cash: number; floor: number; months: Month[]; lowest: number; lowest_on: string; below_floor?: string; negative?: string; invested: number; unscheduled?: Item[] | null
+  /** Plan mode: how the 10th–90th percentile range was made, its lowest low and first month under the target. */
+  band?: string; lowest_low?: number; below_floor_low?: string
   assumed: { income: number; gross?: number; fixed: number; saving: number; everyday: number; one_offs: number; spending?: number; other?: number }
 }
 type Comparison = { baseline: Forecast; scenario?: Forecast; summary?: string[] }
@@ -51,8 +53,10 @@ export function ForecastView() {
   const s = data.scenario
   const show = s ?? b
   const goals = [...b.months.flatMap((m) => (m.dated ?? []).filter((x) => x.kind === 'goal').map((x) => ({ ...x, month: m.month })))]
-  const rows = b.months.map((m, i) => ({ month: m.month, base: m.end, alt: s?.months[i]?.end }))
-  const lo = Math.min(0, ...rows.map((r) => Math.min(r.base, r.alt ?? r.base)))
+  // The range: 1 in 10 futures like the past year end below it, 1 in 10 above.
+  const rows = b.months.map((m, i) => ({ month: m.month, base: m.end, alt: s?.months[i]?.end,
+    range: m.end_low != null && m.end_high != null ? [m.end_low, m.end_high] as [number, number] : undefined }))
+  const lo = Math.min(0, ...rows.map((r) => Math.min(r.base, r.alt ?? r.base, !s && r.range ? r.range[0] : r.base)))
   const set = (p: Partial<Scenario>) => setSc((x) => ({ ...x, ...p }))
   const applySalary = async () => {
     try {
@@ -82,6 +86,9 @@ export function ForecastView() {
           <Segmented size="sm" value={mode} onChange={(v) => setMode(v as 'plan' | 'history')} options={MODES} />
         </div>
         <div className={clsx('mt-1 flex items-start gap-2 text-sm font-medium', verdict.tone)}><Icon name={verdict.icon} size={18} className="mt-0.5 shrink-0" /><span>{verdict.text}</span></div>
+        {b.band && !s && b.lowest_low != null && (
+          <div className="mt-1 text-xs text-ink2">If the months go like the past year's, 1 in 10 futures ends some month at or below <b className="tnum">{eur(b.lowest_low)}</b>{b.below_floor_low && <> and below the target from {monthLabel(b.below_floor_low, true)}</>}.</div>
+        )}
         {data.summary?.length ? <ul className="mt-2 space-y-0.5 text-xs text-ink2">{data.summary.map((x) => <li key={x}>· {x}</li>)}</ul> : null}
         <div className="mt-3 h-56 sm:h-64">
           <ResponsiveContainer>
@@ -91,15 +98,17 @@ export function ForecastView() {
               <YAxis {...axisProps} tickFormatter={eurk} width={48} domain={[lo * 1.1, 'auto']} />
               <Tooltip content={({ active, payload, label }) => active && payload?.length ? (
                 <TooltipBox title={monthLabel(label as string, true)} rows={[{ color: 'var(--s1)', label: 'Current plan', value: eur(payload[0].payload.base) },
+                  ...(payload[0].payload.range && !s ? [{ color: 'var(--s1)', label: '1 in 10 / 9 in 10', value: `${eur(payload[0].payload.range[0])} – ${eur(payload[0].payload.range[1])}` }] : []),
                   ...(payload[0].payload.alt != null ? [{ color: 'var(--s3)', label: 'What-if', value: eur(payload[0].payload.alt), bold: true }] : [])]} />) : null} />
               <ReferenceLine y={0} stroke="rgb(var(--bad))" strokeOpacity={0.6} />
               {b.floor > 0 && <ReferenceLine y={b.floor} stroke="rgb(var(--warn))" strokeDasharray="4 3" label={{ value: `emergency target ${eurk(b.floor)}`, position: 'insideTopLeft', fontSize: 10, fill: 'rgb(var(--warn))' }} />}
+              {b.band && !s && <Area dataKey="range" stroke="none" fill="var(--s1)" fillOpacity={0.14} isAnimationActive={false} activeDot={false} />}
               <Line dataKey="base" stroke="var(--s1)" strokeWidth={2} dot={{ r: 2.5 }} isAnimationActive={false} strokeOpacity={s ? 0.5 : 1} />
               {s && <Line dataKey="alt" stroke="var(--s3)" strokeWidth={2.5} dot={{ r: 3 }} isAnimationActive={false} />}
             </ComposedChart>
           </ResponsiveContainer>
         </div>
-        <div className="mt-2"><Legend items={[{ color: 'var(--s1)', label: 'Current plan' }, ...(s ? [{ color: 'var(--s3)', label: 'What-if' }] : []), { color: 'rgb(var(--warn))', label: 'Emergency target' }]} /></div>
+        <div className="mt-2"><Legend items={[{ color: 'var(--s1)', label: 'Current plan' }, ...(b.band && !s ? [{ color: 'color-mix(in srgb, var(--s1) 30%, transparent)', label: 'Range like the past year' }] : []), ...(s ? [{ color: 'var(--s3)', label: 'What-if' }] : []), { color: 'rgb(var(--warn))', label: 'Emergency target' }]} /></div>
       </section>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

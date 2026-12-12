@@ -2,12 +2,14 @@ package api
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"ft/internal/cfo"
 	"ft/internal/ledger"
 	"ft/internal/market"
 	"ft/internal/money"
@@ -140,6 +142,21 @@ func (s *Server) syncRoutes() {
 			}
 		}
 		problems = append(problems, revalueCrypto(s, today)...)
+		problems = append(problems, revalueHoldings(s, today)...)
+		// Once a day: what the forecast says now, to judge it later — only
+		// on fresh balances (a failed bank or IBKR read would keep yesterday's
+		// cash for the whole day). Not a problem the owner can act on: logged.
+		fresh := true
+		for _, p := range problems {
+			if strings.HasPrefix(p, "bank:") || strings.HasPrefix(p, "IBKR:") {
+				fresh = false
+			}
+		}
+		if fresh {
+			if err := cfo.SnapshotForecasts(s.DB, time.Now()); err != nil {
+				log.Printf("forecast snapshot: %v", err)
+			}
+		}
 
 		names := map[string]string{}
 		if accts, err := ledger.ListAccounts(s.DB); err == nil {
@@ -161,4 +178,61 @@ func (s *Server) syncRoutes() {
 		out["problems"] = problems
 		return out, nil
 	})
+}
+
+// revalueHoldings carries a broker account with trades but no broker feed
+// (Revolut Stocks, set by hand) forward by what its positions gained since
+// its last real reading, as today's value (source "market"). A reading by
+// hand today, a feed (IBKR, a bank) or one older than RevalueMaxAge leaves
+// it alone; a later sync today updates the market value.
+func revalueHoldings(s *Server, today string) []string {
+	trades, err := wealth.ListTrades(s.DB)
+	if err != nil {
+		return []string{"broker values: " + err.Error()}
+	}
+	byAcct := map[string][]wealth.Trade{}
+	for _, t := range trades {
+		byAcct[t.AccountID] = append(byAcct[t.AccountID], t)
+	}
+	book, err := wealth.LoadBook(s.DB)
+	if err != nil {
+		return []string{"broker values: " + err.Error()}
+	}
+	now, _ := time.Parse("2006-01-02", today)
+	history, toEUR := s.History, s.ToEUR
+	if history == nil {
+		history = market.History
+	}
+	if toEUR == nil {
+		toEUR = wealth.LiveEUR()
+	}
+	var notes []string
+	for id, a := range book.Accounts {
+		if a.Kind != "brokerage" || a.Archived || len(byAcct[id]) == 0 {
+			continue
+		}
+		series := book.Series(id)
+		var anchor *wealth.Point
+		for i := len(series) - 1; i >= 0; i-- {
+			if series[i].Date <= today && series[i].Source != "market" {
+				anchor = &series[i]
+				break
+			}
+		}
+		if anchor == nil || anchor.Source == "broker" || anchor.Source == "bank" || anchor.Date == today {
+			continue
+		}
+		if at, err := time.Parse("2006-01-02", anchor.Date); err != nil || now.Sub(at) > wealth.RevalueMaxAge {
+			continue
+		}
+		gain, ok := wealth.GainSince(byAcct[id], anchor.Date, today, func(tk string) ([]market.HistoryPoint, error) { return history(tk, "3mo") }, toEUR)
+		if !ok {
+			notes = append(notes, a.Name+": no prices to revalue it")
+			continue
+		}
+		if err := wealth.SetBalance(s.DB, id, today, anchor.Value+gain, nil, nil, "market"); err != nil {
+			notes = append(notes, a.Name+": "+err.Error())
+		}
+	}
+	return notes
 }

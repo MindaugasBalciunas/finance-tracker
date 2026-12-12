@@ -35,7 +35,8 @@ const (
 // too. Refunds come off, as the savings rate counts them (all of them: one
 // for a fixed or tax payment is rare and small). Past wish-list purchases
 // stay in: they were real spending no line planned.
-func unplannedExtras(txs []ledger.Tx, lines []plan.Budget, datedBills map[string]bool, now time.Time, month func(string) ForecastMonth) ForecastLine {
+// It also returns each month's miss, for the forecast's range (band).
+func unplannedExtras(txs []ledger.Tx, lines []plan.Budget, datedBills map[string]bool, now time.Time, month func(string) ForecastMonth) (ForecastLine, []money.Cents) {
 	thisM := now.Format("2006-01")
 	from := time.Date(now.Year(), now.Month()-extrasMonths, 1, 0, 0, 0, 0, time.UTC).Format("2006-01")
 	fixed := func(t *ledger.Tx) bool {
@@ -61,6 +62,7 @@ func unplannedExtras(txs []ledger.Tx, lines []plan.Budget, datedBills map[string
 		}
 	}
 	var miss money.Cents
+	var misses []money.Cents
 	n := 0
 	for mt := time.Date(now.Year(), now.Month()-extrasMonths, 1, 0, 0, 0, 0, time.UTC); mt.Format("2006-01") < thisM; mt = mt.AddDate(0, 1, 0) {
 		m := mt.Format("2006-01")
@@ -70,20 +72,21 @@ func unplannedExtras(txs []ledger.Tx, lines []plan.Budget, datedBills map[string
 		}
 		pm := month(m)
 		miss += a - pm.Spending - pm.Other
+		misses = append(misses, a-pm.Spending-pm.Other)
 		n++
 	}
 	if n < extrasMinMonths {
-		return ForecastLine{}
+		return ForecastLine{}, nil
 	}
 	// Half of it: past months measured against today's lines look worse than
 	// the months ahead turn out (the lines were raised where they ran over),
 	// and the full miss over-corrected by €334 a month in the backtest.
 	avg := miss / money.Cents(n) / 2
 	if avg <= 0 {
-		return ForecastLine{}
+		return ForecastLine{}, misses
 	}
 	return ForecastLine{Name: "Unplanned extras", Kind: "other", Amount: avg,
-		Source: fmt.Sprintf("history: half of the %s a month real months ran over the plan (last %d months)", eurN(miss/money.Cents(n)), n)}
+		Source: fmt.Sprintf("history: half of the %s a month real months ran over the plan (last %d months)", eurN(miss/money.Cents(n)), n)}, misses
 }
 
 func isTax(cat string) bool {

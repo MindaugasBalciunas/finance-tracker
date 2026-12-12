@@ -83,6 +83,18 @@ func (b *Book) At(account, date string) (Point, bool) {
 	return s[i-1], true
 }
 
+// lastReadingAt is the date of the account's latest non-market point on or
+// before date ("" when none).
+func (b *Book) lastReadingAt(account, date string) string {
+	s := b.series[account]
+	for i := len(s) - 1; i >= 0; i-- {
+		if s[i].Date <= date && s[i].Source != "market" {
+			return s[i].Date
+		}
+	}
+	return ""
+}
+
 // Series returns all points of one account.
 func (b *Book) Series(account string) []Point { return b.series[account] }
 
@@ -136,11 +148,17 @@ func (b *Book) SnapshotAt(date string, withAccounts bool) Snapshot {
 		if withAccounts {
 			s.ByAccount[id] = v
 			if !a.Archived && a.Kind != "property" && a.Kind != "vehicle" && v != 0 {
-				if pd, err := time.Parse("2006-01-02", p.Date); err == nil && d.Sub(pd) > 45*24*time.Hour {
+				// A broker account carried forward by prices is as old as its
+				// last real reading: the estimate doesn't refresh it.
+				read := p.Date
+				if p.Source == "market" && a.Kind == "brokerage" {
+					read = b.lastReadingAt(id, date)
+				}
+				if pd, err := time.Parse("2006-01-02", read); err == nil && d.Sub(pd) > 45*24*time.Hour {
 					if s.Stale == nil {
 						s.Stale = map[string]string{}
 					}
-					s.Stale[id] = p.Date
+					s.Stale[id] = read
 				}
 			}
 		}
@@ -309,15 +327,35 @@ func ApplyDelta(d interface {
 	case "property", "vehicle", "crypto":
 		return false, nil
 	}
-	var lastDate string
-	var lastVal int64
-	if err := d.QueryRow(`SELECT date, value FROM balances WHERE account_id=? ORDER BY date DESC LIMIT 1`, account).Scan(&lastDate, &lastVal); err != nil {
+	// The latest real reading decides: a market value (a broker account
+	// carried forward by prices each sync) is an estimate, and a transfer
+	// dated before it must still move the account.
+	lastDate := lastReading(d, account)
+	if lastDate == "" {
 		return false, nil // never recorded: nothing to move
 	}
 	if date < lastDate {
 		return false, nil
 	}
-	return true, SetBalance(d, account, date, money.Cents(lastVal)+delta, nil, nil, "manual")
+	// From the value on that day, its price moves so far included; market
+	// values after it didn't know of this move: the next sync prices again
+	// from here.
+	var base int64
+	d.QueryRow(`SELECT value FROM balances WHERE account_id=? AND date<=? ORDER BY date DESC LIMIT 1`, account, date).Scan(&base)
+	if _, err := d.Exec(`DELETE FROM balances WHERE account_id=? AND date>? AND source='market'`, account, date); err != nil {
+		return false, err
+	}
+	return true, SetBalance(d, account, date, money.Cents(base)+delta, nil, nil, "manual")
+}
+
+// lastReading is the date of an account's latest value that isn't a market
+// estimate ("" when it has none).
+func lastReading(d interface {
+	QueryRow(string, ...any) *sql.Row
+}, account string) string {
+	var date string
+	d.QueryRow(`SELECT date FROM balances WHERE account_id=? AND source!='market' ORDER BY date DESC LIMIT 1`, account).Scan(&date)
+	return date
 }
 
 // TxDeltas lists the balance moves a transaction implies.
@@ -392,8 +430,7 @@ func MoveForEdit(d interface {
 		accts[a] = true
 	}
 	for acct := range accts {
-		var latest string
-		d.QueryRow(`SELECT date FROM balances WHERE account_id=? ORDER BY date DESC LIMIT 1`, acct).Scan(&latest)
+		latest := lastReading(d, acct)
 		// curIn: the reversal really moved this account. ApplyDelta leaves
 		// valued (crypto, property), bank-synced and unrecorded accounts
 		// alone, and their points — an unchanged valuation the owner
@@ -417,8 +454,7 @@ func MoveForEdit(d interface {
 		}
 		date := next.Date
 		if curIn {
-			var last string
-			d.QueryRow(`SELECT date FROM balances WHERE account_id=? ORDER BY date DESC LIMIT 1`, acct).Scan(&last)
+			last := lastReading(d, acct)
 			if date < last && last == cur.Date {
 				date = cur.Date
 			}
@@ -448,8 +484,7 @@ func applyLatest(d interface {
 	Exec(string, ...any) (sql.Result, error)
 	QueryRow(string, ...any) *sql.Row
 }, account, date string, delta money.Cents) error {
-	var last string
-	d.QueryRow(`SELECT date FROM balances WHERE account_id=? ORDER BY date DESC LIMIT 1`, account).Scan(&last)
+	last := lastReading(d, account)
 	if last > date {
 		date = last
 	}
