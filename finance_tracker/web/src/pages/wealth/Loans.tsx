@@ -60,7 +60,7 @@ export function LoanFields({ d, onChange }: { d: LoanTerms; onChange: (d: LoanTe
       </div>
       <div className="grid grid-cols-2 gap-3">
         <Field label="Rate resets on" hint={rate > 0 ? `Rate now ${rate.toFixed(2)}%` : undefined}><input {...txt('rate_reset_date', 'date')} /></Field>
-        <Field label="Monthly payment €" hint="Empty = computed from the end date"><input {...num('monthly_payment')} /></Field>
+        <Field label="Monthly payment €" hint="Your bank's amount. Empty = estimated from the end date"><input {...num('monthly_payment')} /></Field>
       </div>
       {d.rate_reset_date && (
         <Field label="Base % expected at the reset" hint="The forecast re-prices the payment from the month after. Empty = keeps today's payment.">

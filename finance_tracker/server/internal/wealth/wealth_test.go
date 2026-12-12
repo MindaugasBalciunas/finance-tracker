@@ -198,6 +198,36 @@ func TestLoans(t *testing.T) {
 	}
 }
 
+// The schedule's rows and the payoff carry the month each payment is made
+// in. On 12 Dec 2026, with the 17th as payment day and no contract payment
+// (the field emptied), the computed annuity must end in the contract's last
+// month, July 2052 — not August — and December's payment is December's row.
+func TestLoanScheduleEndsInTheContractsLastMonth(t *testing.T) {
+	for _, c := range []struct {
+		name, details string
+		payoff        string
+	}{
+		{"computed from the end date", `{"base_rate":2.65,"margin":1.3,"payment_day":17,"end_date":"2052-07-17"}`, "2052-07"},
+		{"no payment day", `{"base_rate":2.65,"margin":1.3,"end_date":"2052-07-17"}`, "2052-07"},
+	} {
+		d := DB(t)
+		if _, err := d.Exec(`UPDATE accounts SET details=? WHERE id='mortgage'`, c.details); err != nil {
+			t.Fatal(err)
+		}
+		Bal(t, d, "mortgage", "2026-11-18", -261630.22)
+		Tx(t, d, ledger.Tx{Date: "2026-11-17", Amount: E(526.86), Category: "transfer.debt", AccountID: "seb", ToAccountID: "mortgage"})
+		book, _ := wealth.LoadBook(d)
+		txs, _ := ledger.All(d, ledger.Filter{})
+		l := wealth.Loans(book, txs, time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC))[0]
+		if l.PayoffDate != c.payoff || l.MonthsLeft != 308 {
+			t.Errorf("%s: payoff %s after %d payments, want %s after 308", c.name, l.PayoffDate, l.MonthsLeft, c.payoff)
+		}
+		if l.Schedule[0].Month != "2026-12" || l.Schedule[len(l.Schedule)-1].Month != c.payoff {
+			t.Errorf("%s: schedule runs %s … %s", c.name, l.Schedule[0].Month, l.Schedule[len(l.Schedule)-1].Month)
+		}
+	}
+}
+
 func TestMovementAndScenarios(t *testing.T) {
 	d := DB(t)
 	Bal(t, d, "swed", "2026-01-01", 1000)

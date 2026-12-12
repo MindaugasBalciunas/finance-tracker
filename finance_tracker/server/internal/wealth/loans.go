@@ -111,20 +111,32 @@ func Loans(book *Book, txs []ledger.Tx, now time.Time) []LoanView {
 				v.PaidInterest12 += t.Amount
 			}
 		}
-		// Forward schedule at today's rate.
+		// Forward schedule at today's rate, one row per payment from the
+		// next one. Its month is the next due date's when the loan has a
+		// payment day (paid this month already → next month), else this
+		// month. Rows and the payoff carry the month the payment is made in:
+		// counting from this month and labelling after it put December's
+		// payment under January and the payoff a month past the contract's
+		// end (Aug 2052 for a loan ending 17 Jul 2052).
 		r := v.Rate / 100 / 12
 		bal := v.Balance.Float()
+		first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+		if d.PaymentDay > 0 {
+			_, next := loanPeriod(txs, id, d.PaymentDay, now)
+			first = time.Date(next.Year(), next.Month(), 1, 0, 0, 0, 0, time.UTC)
+		}
 		pay := d.MonthlyPayment
 		if pay <= 0 && d.EndDate != "" {
+			// No contract payment: the annuity that ends on the end date's
+			// month, counting payments from the first one.
 			if end, err := time.Parse("2006-01-02", d.EndDate); err == nil {
-				n := int(end.Sub(now).Hours()/24/30.44) + 1
+				n := (end.Year()-first.Year())*12 + int(end.Month()-first.Month()) + 1
 				if r > 0 && n > 0 {
 					pay = bal * r / (1 - math.Pow(1+r, -float64(n)))
 				}
 			}
 		}
 		var totalInt float64
-		cur := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 		for m := 0; bal > 0.005 && m < 600 && pay > 0; m++ {
 			interest := bal * r
 			principal := math.Min(pay-interest, bal)
@@ -136,9 +148,8 @@ func Loans(book *Book, txs []ledger.Tx, now time.Time) []LoanView {
 			}
 			bal -= principal
 			totalInt += interest
-			cur = cur.AddDate(0, 1, 0)
 			if m%12 == 0 || bal <= 0.005 {
-				v.Schedule = append(v.Schedule, SchedulePoint{Month: cur.Format("2006-01"), Balance: money.FromFloat(bal),
+				v.Schedule = append(v.Schedule, SchedulePoint{Month: first.AddDate(0, m, 0).Format("2006-01"), Balance: money.FromFloat(bal),
 					Interest: money.FromFloat(interest), Principal: money.FromFloat(principal)})
 			}
 			v.MonthsLeft = m + 1
@@ -160,7 +171,7 @@ func Loans(book *Book, txs []ledger.Tx, now time.Time) []LoanView {
 		}
 		v.TotalInterest = money.FromFloat(totalInt)
 		if v.MonthsLeft > 0 {
-			v.PayoffDate = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, v.MonthsLeft, 0).Format("2006-01")
+			v.PayoffDate = first.AddDate(0, v.MonthsLeft-1, 0).Format("2006-01")
 		}
 		out = append(out, v)
 	}

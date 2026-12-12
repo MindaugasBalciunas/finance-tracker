@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.13.2 — The mortgage pays off in its last month
+
+### Wealth → Mortgage
+- **Payoff and schedule months are right.** The schedule counted from this month and labelled each payment a month late: December's payment showed under January, and a loan ending 17 Jul 2052 paid off in "Aug 2052". Each row and the payoff now carry the month the payment is made in, starting from the next due date, and a payment estimated from the end date ends exactly in the contract's last month.
+- **The payment field says what belongs there.** "Monthly payment" is your bank's amount; left empty, the app only estimates it from the end date.
+
+**After updating:** in Wealth → Mortgage → edit, put **1361.66** back in Monthly payment. It was emptied when the forecast rate was saved, so the app has been using its own estimate (€1,352.88), and the December split showed €491.68 principal instead of €500.46.
+
 ## 3.13.1 — The SEB standing order is seen, the emergency milestone matches Home, and the loan's next payment counts its days
 
 ### Home → Cash until payday, payday checklist
