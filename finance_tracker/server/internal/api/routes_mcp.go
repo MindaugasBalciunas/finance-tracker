@@ -217,9 +217,30 @@ func (s *Server) publicBase(r *http.Request) string {
 }
 
 // PublicURLFromEnv reads FT_PUBLIC_URL (set by run.sh from the add-on's
-// public_url option), trimmed of a trailing slash.
+// public_url option) as NormalizePublicURL leaves it.
 func PublicURLFromEnv() string {
-	return strings.TrimRight(strings.TrimSpace(os.Getenv("FT_PUBLIC_URL")), "/")
+	return NormalizePublicURL(os.Getenv("FT_PUBLIC_URL"))
+}
+
+// NormalizePublicURL makes the public_url option a usable base address:
+// https:// when no scheme is given, the host in lower case, no trailing
+// slash. The option set to "Budget.pzm.lt" made every address the app gave
+// AI apps "Budget.pzm.lt/…" — a relative path — so Claude couldn't load the
+// connector's logo (logo_uri) and showed a generic icon.
+func NormalizePublicURL(raw string) string {
+	v := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if v == "" {
+		return ""
+	}
+	if !strings.Contains(v, "://") {
+		v = "https://" + v
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.Host == "" {
+		return v
+	}
+	u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+	return strings.TrimRight(u.String(), "/")
 }
 
 // localCaller runs the MCP tools' API calls in process, as the connection:

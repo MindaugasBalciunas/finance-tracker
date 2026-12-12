@@ -17,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"ft/internal/api"
 	"ft/internal/auth"
 	"ft/internal/ledger"
 	"ft/internal/market"
@@ -401,5 +402,22 @@ func TestBalancesFromAndLimit(t *testing.T) {
 	c.ok("GET", "/balances?account=swed&limit=2", nil, &pts)
 	if len(pts) != 2 || pts[0].Date != "2026-03-31" || pts[1].Date != "2026-04-30" {
 		t.Errorf("limit: %+v", pts)
+	}
+}
+
+// The add-on's public_url option typed as a bare host ("Budget.pzm.lt")
+// made every address the app gives AI apps a relative path, and Claude
+// showed a generic icon for the connector. It becomes an https address.
+func TestPublicURLBecomesAnHTTPSAddress(t *testing.T) {
+	for in, want := range map[string]string{
+		"Budget.pzm.lt":                 "https://budget.pzm.lt",
+		" https://Budget.pzm.lt/ ":      "https://budget.pzm.lt",
+		"http://homeassistant.local:81": "http://homeassistant.local:81",
+		"https://x.duckdns.org:8443/":   "https://x.duckdns.org:8443",
+		"":                              "",
+	} {
+		if got := api.NormalizePublicURL(in); got != want {
+			t.Errorf("%q → %q, want %q", in, got, want)
+		}
 	}
 }

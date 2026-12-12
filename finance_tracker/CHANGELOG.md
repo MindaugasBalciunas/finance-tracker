@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.13.3 — Claude shows the app's logo for the connector
+
+### Claude connector (MCP)
+- **A public address without https:// works.** The add-on's `public_url` set to `Budget.pzm.lt` made every address the app gives Claude a bare `Budget.pzm.lt/…`, so Claude couldn't load the logo and showed a generic icon. The app now adds `https://` and lower-cases the host itself.
+
+**After updating:** in Claude, remove the Finance Tracker connector and add it again so Claude reads the logo afresh (Claude keeps the icon it saw when the connector was added). To be explicit, you can also set the add-on's `public_url` option to `https://budget.pzm.lt`.
+
 ## 3.13.2 — The mortgage pays off in its last month
 
 ### Wealth → Mortgage
