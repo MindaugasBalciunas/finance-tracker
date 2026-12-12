@@ -25,6 +25,7 @@ type LoanView struct {
 	MonthsLeft      int                `json:"months_left"`
 	NextInterest    money.Cents        `json:"next_interest"`
 	NextPrincipal   money.Cents        `json:"next_principal"`
+	NextDate        string             `json:"next_date,omitempty"` // when the next payment is debited (payment day, weekend → Monday)
 	TotalInterest   money.Cents        `json:"total_interest_left"`
 	PayoffDate      string             `json:"payoff_date"`
 	AssetValue      money.Cents        `json:"asset_value,omitempty"`
@@ -141,6 +142,21 @@ func Loans(book *Book, txs []ledger.Tx, now time.Time) []LoanView {
 					Interest: money.FromFloat(interest), Principal: money.FromFloat(principal)})
 			}
 			v.MonthsLeft = m + 1
+		}
+		// The bank counts the next payment's interest on the actual days
+		// since the last one, over 360 (actual/360), and a due day on a
+		// weekend moves to the Monday: 17 Oct 2026 was a Saturday, so October
+		// was paid on the 19th over 32 days (€922.71) and November over 29
+		// (€834.80). A twelfth of the yearly rate is right only for 30 days.
+		// SEB's convention, assumed for any loan with a payment day; bank
+		// holidays aren't known, and the yearly schedule stays at a twelfth.
+		if d.PaymentDay > 0 && pay > 0 {
+			prev, next := loanPeriod(txs, id, d.PaymentDay, now)
+			days := next.Sub(prev).Hours() / 24
+			interest := v.Balance.Float() * v.Rate / 100 * days / 360
+			if principal := math.Min(pay-interest, v.Balance.Float()); principal > 0 {
+				v.NextInterest, v.NextPrincipal, v.NextDate = money.FromFloat(interest), money.FromFloat(principal), next.Format("2006-01-02")
+			}
 		}
 		v.TotalInterest = money.FromFloat(totalInt)
 		if v.MonthsLeft > 0 {
@@ -352,4 +368,46 @@ func PaymentAfterReset(v LoanView, baseRate float64) (from string, pay money.Cen
 
 func daysIn(m time.Time) int {
 	return time.Date(m.Year(), m.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
+}
+
+// loanDue is the payment day in a month (the month's last day when it is
+// shorter), moved to the Monday when it falls on a weekend.
+func loanDue(year int, month time.Month, day int) time.Time {
+	dim := time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	due := time.Date(year, month, min(day, dim), 0, 0, 0, 0, time.UTC)
+	switch due.Weekday() {
+	case time.Saturday:
+		due = due.AddDate(0, 0, 2)
+	case time.Sunday:
+		due = due.AddDate(0, 0, 1)
+	}
+	return due
+}
+
+// loanPeriod is the interest period of the next payment: from the due date
+// before it to the first due date from today on. Counted from due dates,
+// not from the last transfer into the loan, so an extra principal payment
+// mid-month doesn't stretch or skip a period. When the due date just gone
+// shows no payment yet (the bank sync is late), that one is still next.
+func loanPeriod(txs []ledger.Tx, loanID string, day int, now time.Time) (prev, next time.Time) {
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	m := time.Date(now.Year(), now.Month()-1, 1, 0, 0, 0, 0, time.UTC)
+	for loanDue(m.Year(), m.Month(), day).Before(today) {
+		m = m.AddDate(0, 1, 0)
+	}
+	prev, next = loanDue(m.Year(), m.Month()-1, day), loanDue(m.Year(), m.Month(), day)
+	paid := false
+	for i := range txs {
+		t := &txs[i]
+		if t.Kind != "transfer" || t.ToAccountID != loanID {
+			continue
+		}
+		if dt, err := time.Parse("2006-01-02", t.Date); err == nil && !dt.Before(prev.AddDate(0, 0, -5)) && !dt.After(today) {
+			paid = true
+		}
+	}
+	if !paid && today.Sub(prev).Hours()/24 <= 10 {
+		prev, next = loanDue(m.Year(), m.Month()-2, day), prev
+	}
+	return prev, next
 }

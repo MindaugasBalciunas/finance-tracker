@@ -501,7 +501,7 @@ export type LoanDetails = {
 /** /loans: one loan with its schedule, equity and what's left to pay. */
 export type LoanView = {
   account_id: string; name: string; details: LoanDetails; balance: number; balance_date: string; rate: number; months_left: number
-  next_interest: number; next_principal: number; total_interest_left: number; payoff_date: string; asset_value?: number; equity?: number
+  next_interest: number; next_principal: number; next_date?: string; total_interest_left: number; payoff_date: string; asset_value?: number; equity?: number
   ltv?: number; days_to_reset?: number; schedule: { month: string; balance: number; interest: number; principal: number }[] | null
   paid_principal_12m: number; start_principal?: number; repaid?: number; repaid_pct?: number
   purchase_price?: number; down_payment?: number; appreciation?: number; paid_interest_12m: number

@@ -1,6 +1,7 @@
 package wealth_test
 
 import (
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -476,5 +477,75 @@ func TestEmptyBookListsAreNotNil(t *testing.T) {
 	}
 	if s := wealth.BuildScenarios(wealth.Portfolio{}, nil); s.Positions == nil {
 		t.Fatalf("%+v", s)
+	}
+}
+
+// The next payment's interest is actual/360 from the last payment, and a due
+// day on a weekend moves to the Monday — within €1 of what SEB debited.
+// 17 Oct 2026 was a Saturday: paid 19 Oct over 32 days (€922.71 interest);
+// then 19 Oct → 17 Nov, 29 days (€834.80). A flat twelfth said €864.38.
+func TestNextLoanPaymentCountsActualDaysOver360(t *testing.T) {
+	d := DB(t)
+	if _, err := d.Exec(`UPDATE accounts SET details = json_set(details, '$.payment_day', 17) WHERE id = 'mortgage'`); err != nil {
+		t.Fatal(err)
+	}
+	Bal(t, d, "mortgage", "2026-09-17", -262596.03)
+	Tx(t, d, ledger.Tx{Date: "2026-09-17", Amount: E(466.21), Category: "transfer.debt", AccountID: "seb", ToAccountID: "mortgage"})
+	check := func(now time.Time, wantDate string, wantInterest float64) {
+		t.Helper()
+		book, _ := wealth.LoadBook(d)
+		txs, _ := ledger.All(d, ledger.Filter{})
+		l := wealth.Loans(book, txs, now)[0]
+		if l.NextDate != wantDate || math.Abs(l.NextInterest.Float()-wantInterest) > 1 || l.NextInterest+l.NextPrincipal != E(1361.66) {
+			t.Fatalf("%s: next %s %v / %v, want %s ≈%v", now.Format("2006-01-02"), l.NextDate, l.NextInterest, l.NextPrincipal, wantDate, wantInterest)
+		}
+	}
+	check(time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC), "2026-10-19", 922.71)
+	Tx(t, d, ledger.Tx{Date: "2026-10-19", Amount: E(438.95), Category: "transfer.debt", AccountID: "seb", ToAccountID: "mortgage"})
+	Bal(t, d, "mortgage", "2026-10-19", -262157.08)
+	check(time.Date(2026, 11, 4, 0, 0, 0, 0, time.UTC), "2026-11-17", 834.80)
+}
+
+// The period runs between due dates, not from the last transfer into the
+// loan: an extra principal payment mid-month doesn't skip the next payment,
+// a due day on the 31st moved into the next month doesn't skip one, and a
+// payment the bank sync hasn't brought yet is still the next one.
+func TestNextLoanPaymentPeriodFollowsDueDates(t *testing.T) {
+	d := DB(t)
+	set := func(day int) {
+		t.Helper()
+		if _, err := d.Exec(`UPDATE accounts SET details = json_set(details, '$.payment_day', ?) WHERE id = 'mortgage'`, day); err != nil {
+			t.Fatal(err)
+		}
+	}
+	Bal(t, d, "mortgage", "2026-11-17", -261630.22)
+	Tx(t, d, ledger.Tx{Date: "2026-11-17", Amount: E(526.86), Category: "transfer.debt", AccountID: "seb", ToAccountID: "mortgage"})
+	Tx(t, d, ledger.Tx{Date: "2026-12-05", Amount: E(1000), Category: "transfer.debt", AccountID: "seb", ToAccountID: "mortgage"}) // extra
+	next := func(now time.Time) wealth.LoanView {
+		t.Helper()
+		book, _ := wealth.LoadBook(d)
+		txs, _ := ledger.All(d, ledger.Filter{})
+		return wealth.Loans(book, txs, now)[0]
+	}
+	set(17)
+	// 17 Nov → 17 Dec, 30 days, despite the extra €1,000 on 5 Dec.
+	if l := next(time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)); l.NextDate != "2026-12-17" || math.Abs(l.NextInterest.Float()-l.Balance.Float()*0.0395*30/360) > 0.01 {
+		t.Fatalf("after an extra payment: %s %v", l.NextDate, l.NextInterest)
+	}
+	// 20 Dec, December's payment not synced yet: it is still the next one.
+	if l := next(time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)); l.NextDate != "2026-12-17" {
+		t.Fatalf("late sync: %s", l.NextDate)
+	}
+	// Once paid, the next is 17 Jan 2027, a Sunday: Monday the 18th, 32 days.
+	Tx(t, d, ledger.Tx{Date: "2026-12-17", Amount: E(500.46), Category: "transfer.debt", AccountID: "seb", ToAccountID: "mortgage"})
+	if l := next(time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)); l.NextDate != "2027-01-18" || math.Abs(l.NextInterest.Float()-l.Balance.Float()*0.0395*32/360) > 0.01 {
+		t.Fatalf("over a weekend: %s %v", l.NextDate, l.NextInterest)
+	}
+	// Payment day 31: 31 Jan 2027 is a Sunday (paid 1 Feb), 28 Feb a Sunday
+	// (paid 1 Mar). On 2 Feb the next is 1 Mar, 28 days on — not 31 Mar.
+	set(31)
+	Tx(t, d, ledger.Tx{Date: "2027-02-01", Amount: E(500), Category: "transfer.debt", AccountID: "seb", ToAccountID: "mortgage"})
+	if l := next(time.Date(2027, 2, 2, 0, 0, 0, 0, time.UTC)); l.NextDate != "2027-03-01" || math.Abs(l.NextInterest.Float()-l.Balance.Float()*0.0395*28/360) > 0.01 {
+		t.Fatalf("day 31 across a month end: %s %v", l.NextDate, l.NextInterest)
 	}
 }

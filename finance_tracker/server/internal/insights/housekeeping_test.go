@@ -123,6 +123,56 @@ func TestRecurringTransfers(t *testing.T) {
 		t.Fatalf("detected %+v", det)
 	}
 
+	// A one-off top-up between the same two accounts doesn't hide the
+	// standing order beside it. On 12 Dec 2026 the €1,400 Swedbank → SEB
+	// order on the 16th (Sep, Oct, Nov) went undetected because of a €1,000
+	// top-up on 21 Sep, and Home asked for €1,350 to be moved into SEB that
+	// the order was already bringing.
+	for _, x := range []struct {
+		date string
+		eur  float64
+	}{{"2026-07-16", 1400}, {"2026-08-16", 1400}, {"2026-08-21", 1000}, {"2026-09-16", 1400}} {
+		mk(x.date, "swed", "seb", "transfer.internal", "", x.eur)
+	}
+	txs, _ = ledger.All(d, ledger.Filter{})
+	det = insights.DetectTransfers(txs, now, map[string]string{"seb": "SEB"})
+	var seb *insights.Recurring
+	for i := range det {
+		if det[i].ToAccount == "seb" {
+			seb = &det[i]
+		}
+	}
+	if seb == nil || seb.Amount != E(1400) || seb.Day != 16 || seb.FromAccount != "swed" || seb.Count != 3 || seb.Last != "2026-09-16" {
+		t.Fatalf("standing order to SEB: %+v (all %+v)", seb, det)
+	}
+	for _, r := range det {
+		if r.ToAccount == "ibkr" {
+			t.Fatalf("irregular IBKR top-ups detected as a standing order: %+v", r)
+		}
+	}
+
+	// The order's amount is its own, not pulled up by larger top-ups beside it.
+	for _, x := range []struct {
+		date string
+		eur  float64
+	}{{"2026-06-20", 500}, {"2026-07-20", 500}, {"2026-08-20", 500}, {"2026-09-20", 500}, {"2026-08-05", 560}, {"2026-09-28", 570}} {
+		mk(x.date, "swed", "revolut", "transfer.internal", "", x.eur)
+	}
+	txs, _ = ledger.All(d, ledger.Filter{})
+	det = insights.DetectTransfers(txs, now, nil)
+	found := false
+	for _, r := range det {
+		if r.ToAccount == "revolut" {
+			found = true
+			if r.Amount != E(500) || r.Day != 20 || r.Count != 4 {
+				t.Fatalf("order to Revolut: %+v", r)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("order to Revolut not detected: %+v", det)
+	}
+
 	// A planned transfer (no history yet) and validation.
 	bad := []insights.RecurringItem{
 		{Merchant: "x", Kind: "loan"},

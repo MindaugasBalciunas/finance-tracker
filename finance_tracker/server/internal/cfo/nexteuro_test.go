@@ -88,3 +88,39 @@ func TestMilestonesProjectRoundFiguresAndPayoff(t *testing.T) {
 		t.Errorf("payoff or FI missing: %+v", ms)
 	}
 }
+
+// The emergency milestone is Home's emergency fund: after what leaves before
+// payday, not all the cash there is. On 12 Dec 2026 the milestone said
+// "done, 4.4 months" from gross cash while Home's fund was at 3.0.
+func TestEmergencyMilestoneUsesTheFundAfterWhatLeavesBeforePayday(t *testing.T) {
+	d := DB(t)
+	now := time.Date(2026, 10, 15, 12, 0, 0, 0, time.UTC)
+	for m := 1; m <= 12; m++ {
+		day := now.AddDate(0, -m, 0).Format("2006-01") + "-20"
+		Tx(t, d, ledger.Tx{Date: day, Amount: E(4000), Category: "salary", AccountID: "swed"})
+		Tx(t, d, ledger.Tx{Date: day, Amount: E(1000), Category: "utilities.electricity", AccountID: "swed"})
+	}
+	Bal(t, d, "swed", "2026-10-14", 3500)
+	o, err := cfo.BuildOverview(d, now, 0)
+	if err != nil || o.EmergencyPlan == nil {
+		t.Fatalf("overview %v", err)
+	}
+	// Gross cash is over the target; the fund after the bill on the 20th isn't.
+	if o.Emergency.Cash < o.Emergency.Target || o.EmergencyPlan.Gap <= 0 {
+		t.Fatalf("set-up: gross %v target %v, plan %+v", o.Emergency.Cash, o.Emergency.Target, o.EmergencyPlan)
+	}
+	ms, err := cfo.Milestones(d, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms {
+		if m.Key != "emergency" {
+			continue
+		}
+		if m.Done || m.Current != o.EmergencyPlan.Available || m.Target != o.EmergencyPlan.Target {
+			t.Fatalf("milestone %+v, Home's fund %+v", m, o.EmergencyPlan)
+		}
+		return
+	}
+	t.Fatalf("no emergency milestone: %+v", ms)
+}

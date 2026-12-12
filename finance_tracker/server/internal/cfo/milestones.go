@@ -53,18 +53,28 @@ func Milestones(d *sql.DB, now time.Time) ([]Milestone, error) {
 	month := func(m int) string { return ledger.AddMonths(now, m) }
 	out := []Milestone{}
 
-	// The emergency fund fills from what is left at month end.
+	// The emergency fund fills from what is left at month end. It is the
+	// fund Home and the payday checklist hold the plan to: after what leaves
+	// before payday and the wish list's set-asides, not all the cash there
+	// is. On 12 Dec 2026 this said "done, 4.4 months" from €12,441 of cash
+	// while Home's fund was exactly at 3.0 months with €127 spare.
 	em := fi.Emergency
+	have, haveMonths, why := em.Cash, em.Months, "in cash"
+	if ov, err := BuildOverview(d, now, 0); err == nil && ov.EmergencyPlan != nil {
+		ep := ov.EmergencyPlan
+		have, haveMonths, why = ep.Available, ep.Months, "after what leaves before payday"
+		em.Target, em.TargetMonths = ep.Target, ep.TargetMonths
+	}
 	if em.Target > 0 {
-		m := Milestone{Key: "emergency", Title: fmt.Sprintf("Emergency fund: %.0f months", em.TargetMonths), Target: em.Target, Current: em.Cash}
-		if em.Cash >= em.Target {
-			m.Done, m.Detail = true, fmt.Sprintf("%.1f months of essentials in cash.", em.Months)
+		m := Milestone{Key: "emergency", Title: fmt.Sprintf("Emergency fund: %.0f months", em.TargetMonths), Target: em.Target, Current: have}
+		if have >= em.Target {
+			m.Done, m.Detail = true, fmt.Sprintf("%.1f months of essentials %s.", haveMonths, why)
 		} else if gp, err := goals.Build(d, "", now); err == nil && gp.AvgLeftOver > 0 {
-			m.Months = int(math.Ceil((em.Target - em.Cash).Float() / gp.AvgLeftOver.Float()))
+			m.Months = int(math.Ceil((em.Target - have).Float() / gp.AvgLeftOver.Float()))
 			m.Date = month(m.Months)
-			m.Detail = fmt.Sprintf("%s short; at the %s left over in a usual month.", eurN(em.Target-em.Cash), eurN(gp.AvgLeftOver))
+			m.Detail = fmt.Sprintf("%s short %s; at the %s left over in a usual month.", eurN(em.Target-have), why, eurN(gp.AvgLeftOver))
 		} else {
-			m.Detail = fmt.Sprintf("%s short, and nothing is left over in a usual month to fill it.", eurN(em.Target-em.Cash))
+			m.Detail = fmt.Sprintf("%s short %s, and nothing is left over in a usual month to fill it.", eurN(em.Target-have), why)
 		}
 		out = append(out, m)
 	}

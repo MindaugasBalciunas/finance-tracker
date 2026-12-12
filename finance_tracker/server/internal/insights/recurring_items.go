@@ -328,7 +328,8 @@ func onlyKind(rs []Recurring, kind string) []Recurring {
 // DetectTransfers finds standing orders: transfers between the same two
 // accounts in at least three of the last six months, on about the same day
 // (within four days) and for about the same amount (±15%), the last one
-// within 45 days. Irregular moves (top-ups when needed) are left out.
+// within 45 days. Irregular moves (top-ups when needed) are left out, and
+// so is a one-off between the same accounts beside a regular order.
 func DetectTransfers(txs []ledger.Tx, now time.Time, names map[string]string) []Recurring {
 	since := now.AddDate(0, -6, 0).Format("2006-01-02")
 	active := now.AddDate(0, 0, -45).Format("2006-01-02")
@@ -342,34 +343,48 @@ func DetectTransfers(txs []ledger.Tx, now time.Time, names map[string]string) []
 		by[k] = append(by[k], t)
 	}
 	var out []Recurring
-	for k, ts := range by {
-		sort.Slice(ts, func(i, j int) bool { return ts[i].Date < ts[j].Date })
-		months := map[string]bool{}
+	for k, all := range by {
+		sort.Slice(all, func(i, j int) bool { return all[i].Date < all[j].Date })
+		// The order is the largest group of transfers alike in amount (±15%)
+		// and day (within four days of each other), and it must be most of
+		// them; a one-off top-up between the same accounts is left out
+		// rather than hiding it. A Swedbank → SEB €1,000 top-up on 21 Sep
+		// once hid the €1,400 order on the 16th, and Home asked for money the
+		// order was bringing.
+		var ts []ledger.Tx
+		for _, c := range all {
+			var group []ledger.Tx
+			for _, t := range all {
+				if math.Abs(t.Amount.Float()-c.Amount.Float()) <= 0.15*c.Amount.Float() && max(dayOfMonth(t.Date)-dayOfMonth(c.Date), dayOfMonth(c.Date)-dayOfMonth(t.Date)) <= 2 {
+					group = append(group, t)
+				}
+			}
+			if len(group) > len(ts) {
+				ts = group
+			}
+		}
+		if len(ts)*2 <= len(all) {
+			continue // mostly irregular: top-ups when needed
+		}
 		var amts []float64
+		for _, t := range ts {
+			amts = append(amts, t.Amount.Float())
+		}
+		sort.Float64s(amts)
+		med := amts[(len(amts)-1)/2]
+		months := map[string]bool{}
 		var days []int
 		merchants := map[string]int{}
 		for _, t := range ts {
 			months[t.Date[:7]] = true
-			amts = append(amts, t.Amount.Float())
 			days = append(days, dayOfMonth(t.Date))
 			if t.Merchant != "" {
 				merchants[t.Merchant]++
 			}
 		}
-		last := ts[len(ts)-1]
-		if len(months) < 3 || len(ts) > len(months)+1 || last.Date < active {
-			continue
-		}
-		sort.Float64s(amts)
-		med := amts[len(amts)/2]
-		near := 0
-		for _, a := range amts {
-			if math.Abs(a-med) <= 0.15*med {
-				near++
-			}
-		}
 		sort.Ints(days)
-		if near*10 < len(amts)*8 || days[len(days)-1]-days[0] > 4 {
+		last := ts[len(ts)-1]
+		if len(months) < 3 || len(ts) > len(months)+1 || last.Date < active || days[len(days)-1]-days[0] > 4 {
 			continue
 		}
 		name := ""

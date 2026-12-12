@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.13.1 — The SEB standing order is seen, the emergency milestone matches Home, and the loan's next payment counts its days
+
+### Home → Cash until payday, payday checklist
+- **A one-off transfer no longer hides a standing order.** The €1,400 Swedbank → SEB order on the 16th wasn't recognised because of a €1,000 top-up to SEB on 21 September, so Home asked you to move €1,010 and €340 into SEB that the order was already bringing. It is now on Plan → Recurring as a standing order, SEB needs nothing, and the money is asked for on Swedbank instead, before the 16th.
+
+### Wealth → Milestones
+- **The emergency fund milestone is Home's fund.** It said "done, 4.4 months" from all the cash, while Home showed 3.0 months after what leaves before payday. It now uses the same figure, target and months as Home.
+
+### Wealth → Loans
+- **The next payment's interest counts the real days.** SEB charges interest on the days since the last payment over 360, and moves a weekend due date to the Monday. The split used a twelfth of the yearly rate, right only for 30-day months: January (17 Dec → Monday 18 Jan, 32 days) would have been about €57 off. It now matches October's and November's debits to within €1. An extra principal payment mid-month or a late bank sync doesn't move the next payment.
+
+**After updating:** update the mortgage split on Plan → Recurring by hand if you want it exact (the two manual items still hold October's €922.71 / €438.95).
+
 ## 3.13.0 — Revolut Stocks follows prices, the forecast has a range, and it keeps score
 
 ### Wealth → net worth
