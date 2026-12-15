@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import clsx from 'clsx'
 import type { Action, CashCalendar, Overview } from '../lib/types'
 import { Link } from 'react-router-dom'
@@ -8,13 +8,14 @@ import { RANGES, rangeFrom, rangeLabel, rangeStep, SHORT } from '../lib/periods'
 import { eur, eurk, monthLabel, pct, shortDate, todayISO } from '../lib/format'
 import { CountUp, Card, Delta, ErrorBox, hue, Loading, Segmented, Toggle } from '../components/ui'
 import { GroupBar, TooltipBox } from '../components/charts'
-import { MonthTimeline, typicalShare } from '../components/MonthChart'
+import { MonthTimeline } from '../components/MonthChart'
 import { TxRow, useTxEditor } from '../components/TxEditor'
 import { QuickActions } from '../components/QuickActions'
 import { PaydayStrip } from './plan/Cash'
 import { OutPaceCard } from './insights/Spending'
 import { Icon, IconTile } from '../components/Icon'
 import { GROUPS, LIQUID_GROUPS } from '../lib/categories'
+import { SalaryWaterfall } from './home/Salary'
 
 /** Home is a one-page review, read top to bottom: where you stand (net
  *  worth), what needs you today, how the month is going, cash until payday,
@@ -31,7 +32,7 @@ export default function Home() {
 
   const worth = <NetWorthHero o={o} />
   const today = <TodayCard o={o} cal={cal} />
-  const thisMonth = <LeftToSpend p={o.plan} progress={o.month_progress} month={month} />
+  const thisMonth = <LeftToSpend p={o.plan} ym={o.date.slice(0, 7)} month={month.split(' ')[0]} />
   const cash = o.cash ? <PaydayStrip c={o.cash} /> : null
   // Spending plus investing day by day against last month and a typical
   // month — the same card as Insights → Spending, on Home at the owner's ask.
@@ -302,150 +303,44 @@ function TodayCard({ o, cal }: { o: Overview; cal?: CashCalendar }) {
   )
 }
 
-/** The whole month's income as one bar: what is committed (fixed, saving,
- *  funds — solid once paid, striped while still to go), what was spent, and
- *  what is left. The tick marks where spending would be today at your
- *  typical month's pace. */
-function MonthBar({ p, progress, warn }: { p: Overview['plan']; progress: number; warn: boolean }) {
-  const fixedPaid = Math.min(p.fixed_spent, p.fixed_planned)
-  const savedDone = Math.max(0, Math.min(p.saved_actual, p.saving_planned)) // a payout month nets below zero
-  const segs = [
-    // Commitments are decided already: one quiet colour, striped while still to go.
-    { key: 'fixed-paid', label: 'Fixed paid', v: fixedPaid, color: 'var(--s-other)', faded: false },
-    { key: 'fixed-due', label: 'Fixed still to pay', v: p.fixed_planned - fixedPaid, color: 'var(--s-other)', faded: true },
-    { key: 'saved', label: 'Saved', v: savedDone, color: 'var(--s-other)', faded: false },
-    { key: 'saving-due', label: 'Saving still to do', v: p.saving_planned - savedDone, color: 'var(--s-other)', faded: true },
-    { key: 'funds', label: 'Set aside in funds', v: p.fund_set_aside, color: 'var(--s-other)', faded: false },
-    { key: 'overdrawn', label: 'Paid beyond a fund', v: p.fund_overdrawn ?? 0, color: 'rgb(var(--bad))', faded: false },
-    { key: 'spent', label: 'Spent', v: p.free_spent, color: p.safe_to_spend < 0 ? 'rgb(var(--bad))' : warn ? 'rgb(var(--warn))' : 'var(--s1)', faded: false },
-  ].filter((x) => x.v > 0.005)
-  // A fund overdraft is spending nothing was set aside for: committed first.
-  const committed = p.fixed_planned + p.saving_planned + p.fund_set_aside + (p.fund_overdrawn ?? 0)
-  const total = Math.max(p.income_base, committed + p.free_spent, 1)
-  const pctOf = (v: number) => `${(v / total) * 100}%`
-  // Free money = what was spent + what is left; progress is the share a
-  // typical month has spent by today.
-  const free = p.free_spent + Math.max(p.safe_to_spend, 0)
-  const tick = Math.min(1, (committed + free * progress) / total)
-  return (
-    <div className="mt-2.5">
-      <div className="relative">
-        <div className="flex h-2.5 w-full gap-px overflow-hidden rounded-full bg-sunken">
-          {segs.map((x) => (
-            <div key={x.key} title={`${x.label} ${eur(x.v)}`} className="h-full" style={{ width: pctOf(x.v), ...(x.faded ? hatch(x.color) : { background: x.color }) }} />
-          ))}
-        </div>
-        <div className="absolute -top-1 h-[18px] w-0.5 rounded bg-ink/70" style={{ left: `${tick * 100}%` }} title="where spending would be today at your typical month's pace" />
-      </div>
-      <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted">
-        <span className="inline-flex items-center gap-1" title="Fixed commitments, saving and fund set-asides — striped while still to pay">
-          <span className="h-2 w-2.5 rounded-sm" style={hatch('var(--s-other)')} />Committed <span className="tnum text-ink2">{eur(p.fixed_planned + p.saving_planned + p.fund_set_aside)}</span>
-        </span>
-        {(p.fund_overdrawn ?? 0) > 0.005 && <Swatch color="rgb(var(--bad))" label="Beyond funds" v={p.fund_overdrawn!} />}
-        <Swatch color="var(--s1)" label="Spent" v={p.free_spent} />
-        <Swatch color="rgb(var(--sunken))" label="Left" v={Math.max(p.safe_to_spend, 0)} border />
-      </div>
-    </div>
-  )
-}
-
-// Committed but not yet paid: the series colour in 135° stripes. A small
-// tile (Firefox draws long repeating gradients unevenly on wide bars).
-const hatch = (c: string): CSSProperties => {
-  const f = `color-mix(in oklab, ${c} 25%, transparent)`
-  return { backgroundImage: `linear-gradient(135deg, ${c} 25%, ${f} 25%, ${f} 50%, ${c} 50%, ${c} 75%, ${f} 75%, ${f})`, backgroundSize: '6px 6px' }
-}
-
-function Swatch({ color, label, v, border = false }: { color: string; label: string; v: number; border?: boolean }) {
-  return (
-    <span className="inline-flex items-center gap-1">
-      <span className={clsx('h-2 w-2 rounded-sm', border && 'border border-axis')} style={{ background: color }} />
-      {label} <span className="tnum text-ink2">{eur(v)}</span>
-    </span>
-  )
-}
-
-/** The everyday question: how much free money is left this month, and what
- *  that means per day. Same figure as Plan's "left to spend" — with what is
- *  still to pay (alimony, loan) in view and the sum behind it one tap away. */
-function LeftToSpend({ p, progress, month }: { p: Overview['plan']; progress: number; month: string }) {
-  const [open, setOpen] = useState(() => { try { return localStorage.getItem('home-left-open') === '1' } catch { return false } })
-  const toggle = () => { setOpen(!open); try { localStorage.setItem('home-left-open', open ? '0' : '1') } catch { /* private mode */ } }
+/** This month from the salary's side, as the owner counts it: what of the
+ *  salary is not used yet, split into what is kept in funds and what is free
+ *  to spend (the same figure as Plan's "left to spend"), with the waterfall
+ *  behind it always in view. Left to spend alone hid the fund money and read
+ *  as too little; see docs/decisions.md. */
+export function LeftToSpend({ p, ym, month }: { p: Overview['plan']; ym: string; month: string }) {
   const left = p.safe_to_spend
-  const total = Math.max(p.free_spent + Math.max(left, 0), 1)
-  const used = Math.min(1, Math.max(0, p.free_spent / total))
-  const today = (p.days ?? []).filter((d) => d.cum != null).length
-  const pace = p.days?.length ? typicalShare(p, Math.max(today, 1)) : progress
-  const fixed = p.fixed ?? []
-  const due = fixed.filter((f) => f.spent < f.budgeted).sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9'))
-  const rows: { label: string; value: number; sub?: string; sign: '' | '−' | '=' }[] = [
-    { label: 'Income this month', value: p.income_base, sub: p.income_actual < p.income_base ? `${eur(p.income_actual)} received so far` : 'received', sign: '' },
-    { label: 'Fixed commitments', value: p.fixed_planned, sub: `${eur(p.fixed_spent)} paid${due.length ? ` · ${due.map((f) => `${f.name}${f.due ? ` ${shortDate(f.due)}` : ''}`).join(', ')} still to pay` : ''}`, sign: '−' },
-    { label: 'Saving & investing', value: p.saving_planned, sub: `${eur(p.saved_actual)} done`, sign: '−' },
-    ...(p.fund_set_aside > 0 ? [{ label: 'Set aside in funds', value: p.fund_set_aside, sub: 'trips, car and other lumpy costs', sign: '−' as const }] : []),
-    ...((p.fund_overdrawn ?? 0) > 0.005 ? [{ label: 'Paid beyond funds', value: p.fund_overdrawn!, sub: (p.funds_over ?? []).map((f) => f.name).join(', ') || 'more than a fund held', sign: '−' as const }] : []),
-    { label: 'Spent so far', value: p.free_spent, sub: (p.unreviewed ?? 0) > 0 ? `day-to-day, incl. ${eur(p.unreviewed!)} not reviewed yet` : 'day-to-day, outside funds', sign: '−' },
-  ]
+  const f = p.free_money
+  const tone = left < 0 ? 'text-bad' : p.projected_left < 0 ? 'text-warn' : 'text-good'
+  const notUsed = f ? f.free - f.spent : left
   return (
     // The day-by-day chart and the months against the plan are on Plan → Budget.
     <section className="card" style={hue(left < 0 ? 'var(--hue-bad)' : p.projected_left < 0 ? 'var(--hue-warn)' : 'var(--hue-good)')}>
-      <Link to="/plan" className="block px-4 pt-3 hover:bg-sunken/30" title="Left to spend this month — the same figure as on Plan">
+      <Link to="/plan" className="block px-4 pt-3 hover:bg-sunken/30" title="This month on Plan">
         <div className="flex items-center gap-3">
           <IconTile name="wallet" color="var(--s1)" size={32} />
           <div className="min-w-0 flex-1">
-            <div className="text-xs text-ink2">Left to spend in {month}</div>
+            <div className="text-xs text-ink2">{f ? `From your ${month} salary` : `Left to spend this month`}</div>
             <div className="flex flex-wrap items-baseline gap-x-2">
-              <span className={clsx('text-xl font-semibold tracking-tight tnum', left < 0 ? 'text-bad' : p.projected_left < 0 ? 'text-warn' : 'text-good')}><CountUp value={left} format={eur} /></span>
-              <span className="text-xs text-muted">{left > 0 ? <>≈ <b className="tnum text-ink">{eur(p.per_day_left)}</b>/day · {p.days_left} days left</> : <span className="text-bad">over budget</span>}</span>
+              <span className={clsx('text-xl font-semibold tracking-tight tnum', f ? (notUsed < 0 ? 'text-bad' : 'text-ink') : tone)}><CountUp value={notUsed} format={eur} /></span>
+              <span className="text-xs text-muted">{f ? 'not used yet' : left > 0 ? <>≈ <b className="tnum text-ink">{eur(p.per_day_left)}</b>/day · {p.days_left} days left</> : <span className="text-bad">over budget</span>}</span>
             </div>
+            {f && (
+              <div className="text-xs text-muted">
+                {f.in_funds > 0.005 && <><b className="tnum text-ink2">{eur(f.in_funds)}</b> kept in funds · </>}
+                {left < 0 ? <b className="tnum text-bad">{eur(-left)} over</b> : <><b className={clsx('tnum', tone)}>{eur(left)}</b> free to spend</>}
+              </div>
+            )}
           </div>
           <Icon name="chevronR" size={16} className="shrink-0 text-muted" />
         </div>
-        <MonthBar p={p} progress={pace} warn={used > pace + 0.1} />
-        <SavedLine p={p} />
-        <Verdict p={p} />
       </Link>
+      {f && <div className="px-4 pt-2.5"><SalaryWaterfall p={p} f={f} ym={ym} /></div>}
+      <div className="px-4"><Verdict p={p} /></div>
       {/* The month day by day, as on Plan: back on Home in 3.0.1 — the owner
           missed it after 3.0.0 left only the bar and the verdict here. */}
       <div className="min-w-0 px-4 pb-3"><MonthTimeline p={p} /></div>
-      <button type="button" onClick={toggle} aria-expanded={open} className="flex w-full items-center justify-between border-t border-line px-4 py-2 text-left text-xs text-accent hover:bg-sunken/30">
-        <span>How {eur(left)} is worked out</span>
-        <Icon name="chevronD" size={14} className={clsx('transition', open && 'rotate-180')} />
-      </button>
-      {open && (
-        <div className="space-y-1.5 px-4 pb-3 text-sm">
-          {rows.map((r) => (
-            <div key={r.label} className="flex items-baseline gap-2">
-              <span className="w-3 shrink-0 text-muted">{r.sign}</span>
-              <span className="min-w-0 flex-1">{r.label}{r.sub && <span className="block text-xs text-muted sm:inline sm:pl-1.5">{r.sub}</span>}</span>
-              <span className="tnum">{eur(r.value)}</span>
-            </div>
-          ))}
-          <div className="flex items-baseline gap-2 border-t border-line pt-1.5 font-semibold">
-            <span className="w-3 shrink-0 text-muted">=</span>
-            <span className="flex-1">Left to spend</span>
-            <span className={clsx('tnum', left < 0 ? 'text-bad' : 'text-good')}>{eur(left)}</span>
-          </div>
-          <div className="pt-1 text-xs text-muted">Fixed commitments and savings count in full from the 1st, paid or not, so what is left is yours to spend.</div>
-        </div>
-      )}
     </section>
-  )
-}
-
-/** Pay yourself first, in view: what went to saving, investing and the
- *  mortgage principal this month against the plan. The bar above counts the
- *  plan in full from the 1st, so it can't show money moved beyond it. */
-function SavedLine({ p }: { p: Overview['plan'] }) {
-  if (p.saving_planned <= 0 && p.saved_actual <= 0) return null
-  const done = p.saved_actual >= p.saving_planned - 0.5
-  return (
-    <div className={clsx('mt-2 flex items-start gap-1.5 text-xs', done ? 'text-good' : 'text-ink2')}>
-      <Icon name={done ? 'check' : 'piggy'} size={14} className="mt-px shrink-0" />
-      <span>Saved &amp; invested <b className="tnum">{eur(p.saved_actual)}</b>
-        <span className="text-muted"> · plan {eur(p.saving_planned)}{!done && <> · {eur(p.saving_planned - Math.max(p.saved_actual, 0))} still to move</>}{done && p.saved_actual - p.saving_planned >= 1 && <> · {eur(p.saved_actual - p.saving_planned)} more</>}</span>
-      </span>
-    </div>
   )
 }
 

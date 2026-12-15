@@ -108,6 +108,10 @@ export interface Overview {
     income_actual: number; fixed_planned: number; fixed_spent: number; saving_planned: number; saved_actual: number; fund_set_aside: number; fund_overdrawn?: number
     /** How much the month's plan exceeds its income, and what weighs most in it. */
     over_income?: number; over_items?: { name: string; line: string; kind: 'fund' | 'planned'; amount: number }[]
+    /** What the spending lines that aren't funds show left, each as Plan shows it. */
+    lines_left?: number
+    /** Free spending no line counts (no line for its category, not reviewed yet), net of refunds. */
+    unlined?: number
     fixed?: { name: string; budgeted: number; spent: number; due?: string; paid?: string }[] | null
     days?: { day: number; spent: number; cum?: number; typical: number; proj?: number }[] | null
     events?: { day: number; kind: 'fixed' | 'income'; label: string; amount: number; done: boolean }[] | null }

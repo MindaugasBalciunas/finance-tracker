@@ -132,6 +132,10 @@ type PlanPulse struct {
 	// weighs most in it (plan.Report's), so the overview says it too.
 	OverIncome money.Cents     `json:"over_income,omitempty"`
 	OverItems  []plan.OverItem `json:"over_items,omitempty"`
+	// LinesLeft: what the non-fund spending lines show left (plan.Report's).
+	LinesLeft money.Cents `json:"lines_left"`
+	// Unlined: free spending no line counts, incl. rows not reviewed yet.
+	Unlined money.Cents `json:"unlined"`
 	// FundOverdrawn: funds paid beyond what they held — taken from free money.
 	FundOverdrawn money.Cents  `json:"fund_overdrawn"`
 	Fixed         []FixedBrief `json:"fixed"` // each obligation: paid, or when it is due
@@ -383,8 +387,9 @@ func buildOverview(d *sql.DB, now time.Time, inboxOpen int, month **plan.Report)
 	o.Plan.Free = plan.Free(&plan.Report{}, nil) // empty lists, not null, if the engine fails
 	if r := reports[thisM]; rerr == nil {
 		o.Plan = PlanPulse{SafeToSpend: r.SafeToSpend, IncomeBase: r.IncomeBase, IncomeActual: r.IncomeActual,
-			FixedPlanned: r.FixedPlanned, FixedSpent: r.FixedSpent, SavingPlanned: r.SavingPlanned, SavedActual: r.SavedActual, FundSetAside: r.FundContributions, FundOverdrawn: r.FundOverdrawn, OverIncome: r.OverIncome, OverItems: r.OverItems}
+			FixedPlanned: r.FixedPlanned, FixedSpent: r.FixedSpent, SavingPlanned: r.SavingPlanned, SavedActual: r.SavedActual, FundSetAside: r.FundContributions, FundOverdrawn: r.FundOverdrawn, OverIncome: r.OverIncome, OverItems: r.OverItems, LinesLeft: r.LinesLeft, Unlined: r.Unlined}
 		o.Plan.Unreviewed, o.Plan.UnreviewedCount = r.Unreviewed, r.UnreviewedCount
+		o.Plan.Unlined += r.Unreviewed // counted off safe to spend, on no line
 		o.Plan.Free = *r.Free
 		o.Plan.FreeMoney = r.FreeMoney
 		// The plan's usual month (its income setting), not this month's: a

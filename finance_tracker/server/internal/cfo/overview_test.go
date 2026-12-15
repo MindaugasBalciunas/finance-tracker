@@ -346,7 +346,8 @@ func TestOverviewSaysWhenThePlanExceedsIncome(t *testing.T) {
 	plan.SaveSettings(d, plan.Settings{IncomeMode: "manual", ManualIncome: E(1000), WithdrawalRate: 4, ExpectedReturn: 5, EmergencyMonths: 3})
 	fixed := plan.Budget{Name: "Rent", Kind: "fixed", Categories: []string{"housing.rent"}, Amount: E(900)}
 	travel := plan.Budget{Name: "Travel", Kind: "spending", Categories: []string{"travel"}, Amount: E(300), Fund: true, StartMonth: "2026-09"}
-	for _, b := range []*plan.Budget{&fixed, &travel} {
+	food := plan.Budget{Name: "Food", Kind: "spending", Categories: []string{"food"}, Amount: E(50)}
+	for _, b := range []*plan.Budget{&fixed, &travel, &food} {
 		if err := plan.Save(d, b, ""); err != nil {
 			t.Fatal(err)
 		}
@@ -355,8 +356,12 @@ func TestOverviewSaysWhenThePlanExceedsIncome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.Plan.OverIncome != E(200) || len(o.Plan.OverItems) != 1 || o.Plan.OverItems[0].Name != "Travel" || o.Plan.OverItems[0].Kind != "fund" {
+	if o.Plan.OverIncome != E(250) || len(o.Plan.OverItems) != 1 || o.Plan.OverItems[0].Name != "Travel" || o.Plan.OverItems[0].Kind != "fund" {
 		t.Errorf("over %v items %+v", o.Plan.OverIncome, o.Plan.OverItems)
+	}
+	// The lines (not the fund) still show Food's €50 left; nothing of it is free.
+	if o.Plan.LinesLeft != E(50) || o.Plan.SafeToSpend > 0 {
+		t.Errorf("lines left %v, safe %v", o.Plan.LinesLeft, o.Plan.SafeToSpend)
 	}
 }
 

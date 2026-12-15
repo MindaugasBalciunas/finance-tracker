@@ -142,6 +142,18 @@ type Report struct {
 	// app showed only a negative "left to spend", not why.
 	OverIncome money.Cents `json:"over_income,omitempty"`
 	OverItems  []OverItem  `json:"over_items,omitempty"`
+	// LinesLeft: what the spending lines that aren't funds show left, as
+	// Plan shows each (a monthly line's budget less its spend, a yearly
+	// line's year less the year so far). Beside SafeToSpend it says how much
+	// of the lines the month can't pay for: on 15 Dec 2026 the lines showed
+	// €739.78 left and €237.84 was free, because the plan was €408.91 over
+	// the pay and the Gifts fund €93.03 over what it held.
+	LinesLeft money.Cents `json:"lines_left"`
+	// Unlined: this month's free spending that no spending line counts
+	// (a category without a line), net of refunds, which no line takes
+	// back. Beside LinesLeft it names the money the lines don't see; a
+	// yearly line's year-left is not part of it.
+	Unlined money.Cents `json:"unlined"`
 	// Free spending per month (discretionary minus what funds covered) —
 	// the same money SafeToSpend draws on. For daily pace and "typical".
 	FreeSpentByMonth map[string]money.Cents `json:"-"`
@@ -608,6 +620,13 @@ func Compute(budgets []Budget, txs []ledger.Tx, month string, now time.Time, set
 	r.SalaryNote = SalaryChangeNote(month, salary)
 	r.SafeToSpend = r.IncomeBase - r.FixedPlanned - r.SavingPlanned - r.FundContributions - (r.DiscretionarySpent - r.FundSpent) - r.FundOverdrawn
 	r.OverIncome, r.OverItems = overIncome(r, month)
+	r.Unlined = r.DiscretionarySpent - r.FundSpent
+	for _, l := range r.Lines {
+		if l.Kind == "spending" && l.FundState == nil {
+			r.LinesLeft += l.Remaining
+			r.Unlined -= l.MonthSpent
+		}
+	}
 	return r
 }
 

@@ -10,7 +10,7 @@ Each section has one job. A panel lives in one place; other places link to it.
 
 | Section | Job | Tabs |
 |---|---|---|
-| **Home** | a one-page review of today | none: net worth panel (full size, with its chart, and an Investments row with today's move) · Today (verdict + needs you) · this month (with its day-by-day chart and saved & invested) · this month so far, with investing (Insights → Spending's chart, at the owner's ask) · cash until payday · new since you last looked (else recent) |
+| **Home** | a one-page review of today | none: net worth panel (full size, with its chart, and an Investments row with today's move) · Today (verdict + needs you) · this month from the salary (not used yet → kept in funds + free to spend, the waterfall behind it, the outlook and the day-by-day chart) · this month so far, with investing (Insights → Spending's chart, at the owner's ask) · cash until payday · new since you last looked (else recent) |
 | **Ledger** | every transaction | Transactions · Bank inbox · Tidy up |
 | **Plan** | this month and what's coming | Budget · Cash · Recurring · Forecast · Goals (Wish list / Trips) · Income & salary |
 | **Wealth** | where the money ends up | Net worth · Investments (Positions / Dip plan / Bets / BTC) · Property & loans · Independence · Stress test · Taxes · History |
@@ -63,7 +63,7 @@ Reuse before writing new. A new primitive goes in `ui.tsx` and in this table.
 
 ## 5. Numbers
 
-- **One spend number.** Left to spend leads on Home and Plan. Other framings (free money, budget lines left) are its breakdown, one tap away, and must add up to it.
+- **One spend number.** Left to spend ("free to spend" on Home) is the spend figure on Home and Plan. Home's month card leads with the salary not used yet and splits it into kept in funds + free to spend (see decisions, 2026-12-15). Other framings (free money, budget lines left) are its breakdown and must add up to it.
 - Money: `eur()` for headline figures (whole euros, cents under €1,000), `eurc` for list amounts, `eurk` for axes, `signed` for deltas. Negative values show a minus.
 - A figure shown in two places is the same figure from the same endpoint. If two numbers differ by definition, the labels must say how: "net of money taken out", "after what leaves before payday".
 - Rounding never contradicts a state: while short of a target, months round **down** (2.95 shows 2.9, not "3.0 of 3").

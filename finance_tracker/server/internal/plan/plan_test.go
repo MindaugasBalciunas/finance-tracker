@@ -735,3 +735,37 @@ func TestComputeNamesWhatTakesThePlanPastIncome(t *testing.T) {
 		t.Errorf("within income: over %v, items %+v", r.OverIncome, r.OverItems)
 	}
 }
+
+// LinesLeft is what the non-fund spending lines show left, each as Plan
+// shows it — a monthly line's budget less its spend (overspent lines count
+// against it), a yearly line's year less the year so far — and never a fund
+// or a fixed or saving line, whatever was spent outside the lines.
+func TestComputeLinesLeft(t *testing.T) {
+	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	fixed := line(1, "Fixed", "fixed", []string{"housing"}, 2361.66)
+	save := line(2, "ETF", "saving", []string{"transfer.invest"}, 1200)
+	travel := line(3, "Travel", "spending", []string{"travel"}, 650)
+	travel.Fund, travel.StartMonth = true, "2026-11"
+	food := line(4, "Food", "spending", []string{"food"}, 450)
+	kids := line(5, "Kids", "spending", []string{"kids"}, 100)
+	insurance := line(6, "Insurance", "spending", []string{"insurance"}, 600)
+	insurance.Period = "yearly"
+	txs := []ledger.Tx{
+		tx("2026-12-03", "salary", 6050),
+		tx("2026-12-05", "food.groceries", 216.52),
+		tx("2026-12-06", "kids.general", 130),   // €30 over its line
+		tx("2026-03-10", "insurance.home", 250), // the year so far
+		tx("2026-12-07", "travel.flights", 300), // a fund: not in the lines
+		tx("2026-12-08", "leisure.cinema", 40),  // no line: not in the lines
+	}
+	r := plan.Compute([]plan.Budget{fixed, save, travel, food, kids, insurance}, txs, "2026-12", now, plan.Settings{IncomeMode: "manual", ManualIncome: E(6050)})
+	// Food 233.48 + Kids −30 + Insurance 600 − 250.
+	if want := E(233.48 - 30 + 350); r.LinesLeft != want {
+		t.Errorf("lines left %v, want %v", r.LinesLeft, want)
+	}
+	// Only the cinema ticket is spending no line counts; the yearly line's
+	// year-left and the fund's flight are not.
+	if r.Unlined != E(40) {
+		t.Errorf("unlined %v, want 40", r.Unlined)
+	}
+}

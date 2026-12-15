@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.15.0 — Home reads the month from your salary
+
+### Home → this month
+- **What is left of your salary, the way you count it.** The month card now starts from the salary: bills & obligations, paid yourself first, and spent come off it, leaving what is **not used yet** (€971.59 on 15 Dec). That figure is split into **kept in funds** (€733.75) and **free to spend** (€237.84, the same left to spend as before). Left to spend alone hid the fund money, so it looked like less was left than there is.
+- **Where the fund money is.** Tap "Kept in funds" to see each fund's balance today, with how much came from this salary and how much was saved in earlier months.
+- **When your lines show more than is free.** If your spending lines show more left than you have free to spend, a note says so in euros and why. For example: lines show €739.78 left, but only €237.84 is free, because the plan is €408.91 over your salary (Travel €650, a €440 present) and Gifts went €93.03 over. Spending that no line counts is named too.
+- The striped month bar and the separate "Saved & invested" line are gone. The waterfall shows the same things in order. The month-end outlook and the day-by-day chart stay.
+
 ## 3.14.0 — One emergency figure, the plan's overage named, and the month judged at its end
 
 ### Emergency fund (Wealth → Independence, Summary, Ask CFO)
