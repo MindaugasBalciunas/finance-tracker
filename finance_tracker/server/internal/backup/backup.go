@@ -242,6 +242,12 @@ func Restore(d *sql.DB, raw []byte) (map[string]int, error) {
 			return nil, err
 		}
 	}
+	// Schema 27: 17 Dec 2026's SEB principal reaches the mortgage.
+	if f.Schema < 27 {
+		if _, err := tx.Exec(db.SEBPrincipalLink); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}

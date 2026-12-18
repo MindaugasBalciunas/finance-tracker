@@ -315,6 +315,12 @@ func (s *Service) Commit(ids []int64) (*CommitResult, error) {
 			res.Notes = append(res.Notes, label+" is already in your ledger")
 			continue
 		}
+		// Principal waiting in the inbox from before LinkLoan, or filed as
+		// transfer.debt by hand, still reaches its loan — before the mirror
+		// search, so a loan-bound leg can't join another bank's transfer.
+		if lt := (ledger.Tx{Kind: r.Kind, Category: r.Category, AccountID: r.AccountID, Merchant: r.Merchant, Note: r.Note}); ledger.LinkLoan(tx, &lt) {
+			r.ToAccountID = lt.ToAccountID
+		}
 		// The other bank's side of a transfer that is already in the ledger
 		// (or was added a moment ago, in this same batch) joins it.
 		if mirror, err := findMirror(tx, &r, feed); err != nil {

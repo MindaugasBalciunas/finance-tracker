@@ -250,3 +250,45 @@ func TestOlderBackupGetsTheMortgagePrincipalFix(t *testing.T) {
 		t.Fatalf("interest %d (%s), principal %d", interest, cat, principal)
 	}
 }
+
+// Migration 27: 17 Dec 2026's SEB principal, left with no loan, is linked
+// and lowers the mortgage from 18 Nov's balance, once. A backup from before
+// schema 27 gets the same on restore.
+func TestSEBPrincipalLinkMovesTheMortgageOnce(t *testing.T) {
+	row := func(d *sql.DB) {
+		if _, err := d.Exec(`INSERT INTO transactions(date,kind,amount,account_id,category,merchant,note,external_id,source,created_at,updated_at)
+			VALUES('2026-12-17','transfer',49980,'seb','transfer.debt','Seb','SEB','eb:3:17974617950847550898','bank','x','x')`); err != nil {
+			t.Fatal(err)
+		}
+		Bal(t, d, "mortgage", "2026-11-18", -261630.22)
+	}
+	check := func(d *sql.DB) {
+		t.Helper()
+		var to string
+		var v int64
+		d.QueryRow(`SELECT COALESCE(to_account_id,'') FROM transactions WHERE external_id='eb:3:17974617950847550898'`).Scan(&to)
+		d.QueryRow(`SELECT value FROM balances WHERE account_id='mortgage' AND date='2026-12-17'`).Scan(&v)
+		if to != "mortgage" || v != -26113042 {
+			t.Fatalf("to %q, 17 Dec balance %d", to, v)
+		}
+	}
+	d := DB(t)
+	row(d)
+	for i := 0; i < 2; i++ { // twice: the second run changes nothing
+		if _, err := d.Exec(db.SEBPrincipalLink); err != nil {
+			t.Fatal(err)
+		}
+		check(d)
+	}
+
+	src := DB(t)
+	row(src)
+	f, _ := backup.Export(src, false)
+	f.Schema = 26
+	raw, _ := json.Marshal(f)
+	dst := DB(t)
+	if _, err := backup.Restore(dst, raw); err != nil {
+		t.Fatal(err)
+	}
+	check(dst)
+}

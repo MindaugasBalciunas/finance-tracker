@@ -28,6 +28,30 @@ func init() {
 	})
 }
 
+// SEBPrincipalLink (migration 27): 17 Dec 2026's SEB principal (€499.80) reaches the mortgage. The
+// bank row read only "SEB", history filed it as transfer.debt with no
+// loan, so the mortgage stayed at 18 Nov's balance (October's and
+// November's were linked by hand). Linked now, and the loan moves by it
+// as a save would (wealth.ApplyDelta): a new point on the 17th from the
+// value before it, unless a reading on or after the 17th already holds
+// it. That exact row only, still unlinked; later ones are linked by
+// ledger.LinkLoan on sync.
+// Restoring a JSON backup from before schema 27 runs it again (backup.Restore).
+const SEBPrincipalLink = `INSERT OR IGNORE INTO balances(account_id,date,value,source,updated_at)
+SELECT 'mortgage', t.date,
+  (SELECT b.value FROM balances b WHERE b.account_id='mortgage' AND b.date<=t.date ORDER BY b.date DESC LIMIT 1)+t.amount,
+  'manual', strftime('%Y-%m-%dT%H:%M:%SZ','now')
+FROM transactions t
+WHERE t.external_id='eb:3:17974617950847550898' AND t.date='2026-12-17' AND t.amount=49980
+  AND t.kind='transfer' AND t.category='transfer.debt' AND t.account_id='seb' AND t.to_account_id IS NULL
+  AND EXISTS (SELECT 1 FROM accounts WHERE id='mortgage' AND kind='loan')
+  AND EXISTS (SELECT 1 FROM balances b WHERE b.account_id='mortgage' AND b.date<t.date)
+  AND NOT EXISTS (SELECT 1 FROM balances b WHERE b.account_id='mortgage' AND b.date>=t.date AND b.source<>'market');
+UPDATE transactions SET to_account_id='mortgage', updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now')
+WHERE external_id='eb:3:17974617950847550898' AND date='2026-12-17' AND amount=49980
+  AND kind='transfer' AND category='transfer.debt' AND account_id='seb' AND to_account_id IS NULL
+  AND EXISTS (SELECT 1 FROM accounts WHERE id='mortgage' AND kind='loan');`
+
 //go:embed schema.sql
 var schemaV1 string
 
@@ -359,6 +383,8 @@ ALTER TABLE budget_amounts_v25 RENAME TO budget_amounts;`,
     projected_left INTEGER,              -- cents: Home's projected left, for the month the forecast was made in
     PRIMARY KEY (date, mode, month)
 );`,
+	// 27: 17 Dec 2026's SEB principal reaches the mortgage — see SEBPrincipalLink.
+	SEBPrincipalLink,
 }
 
 // Open opens (creating if needed) the database at path and brings the schema

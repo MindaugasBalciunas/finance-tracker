@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.15.1 — SEB's mortgage payment splits into principal and interest again
+
+### Bank sync → Inbox
+- **The principal goes into the mortgage by itself.** SEB sends the monthly payment as two rows that both say only "SEB". Both were read as mortgage interest, and the mortgage balance never moved unless you fixed the principal by hand (October and November). The two rows now split: the one that matches a month's interest is interest, and the other is a principal transfer into the Mortgage, which lowers what you owe. On 17 Dec that is €499.80 principal and €861.86 interest.
+- **It keeps working after the rate reset.** From March the payment rises (about €1,416.58). The split still works before you update the payment on the loan.
+- A principal payment filed as "Debt" with no account chosen now goes to the loan whose bank it names (SEB → Mortgage). Paying a person back stays as you file it.
+
+### Wealth → Mortgage
+- **17 Dec's €499.80 principal is counted.** On restart, the 17 Dec payment is linked to the Mortgage, which goes from €261,630.22 to €261,130.42. Nothing to do.
+
 ## 3.15.0 — Home reads the month from your salary
 
 ### Home → this month

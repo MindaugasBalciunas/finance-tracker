@@ -295,12 +295,20 @@ func (s *Service) stage(txs []openbanking.Transaction, a *BankAccount, from time
 		return 0, err
 	}
 	defer tx.Rollback()
-	for _, t := range txs {
+	props := make([]Proposal, len(txs))
+	for i, t := range txs {
+		// Statuses skipped below stay zero, so they never pair with a loan leg.
+		if st := strings.ToUpper(strings.TrimSpace(t.Status)); st == "" || st == openbanking.StatusBooked || st == openbanking.StatusPending {
+			props[i] = Adapt(t, a.ID, a.AccountID, ctx)
+		}
+	}
+	splitLoanPayments(tx, props, time.Now())
+	for i, t := range txs {
 		st := strings.ToUpper(strings.TrimSpace(t.Status))
 		if st != "" && st != openbanking.StatusBooked && st != openbanking.StatusPending {
 			continue
 		}
-		p := Adapt(t, a.ID, a.AccountID, ctx)
+		p := props[i]
 		seen[p.ExternalID] = true
 		if !p.Pending && p.Date > newest {
 			newest = p.Date
@@ -318,6 +326,11 @@ func (s *Service) stage(txs []openbanking.Transaction, a *BankAccount, from time
 		}
 		if out.Category != "" {
 			r.Guessed = false
+		}
+		// History can make a lender's row principal without naming the loan.
+		lt.AccountID, lt.ToAccountID = r.AccountID, r.ToAccountID
+		if ledger.LinkLoan(tx, &lt) {
+			r.ToAccountID = lt.ToAccountID
 		}
 		if id, ok := existing[r.ExternalID]; ok && !r.Pending {
 			r.Verdict, r.MatchedTxID, r.VerdictNote = "duplicate", id, "already in your ledger"
