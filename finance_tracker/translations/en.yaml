@@ -1,0 +1,10 @@
+configuration:
+  auth_user:
+    name: Web login name
+  auth_password:
+    name: Web password
+    description: >-
+      Guards the site before your PIN or fingerprint. To change it, type a new
+      one, save and restart. It is then stored only as a hash, and a marker
+      ("saved-as-hash:…") takes its place here. Leave the marker alone; if you
+      empty the field, the site no longer asks for a password.

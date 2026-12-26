@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.23.1 — The web password is stored as a hash
+
+**After updating:** choose a new web password in the add-on's settings (Configuration → Web password), save and restart. The old one was kept as plain text in Home Assistant's settings and in its earlier backups. Every device is signed out once; your fingerprint and PIN stay as they are.
+
+### Sign-in
+- **Home Assistant no longer keeps your web password.** The app turns what you type into a hash (Argon2id) when it starts and puts a marker, "saved-as-hash:…", in its place. Neither the settings page nor new backups hold the password any more.
+- To change it, type a new one over the marker, save and restart. That signs out every device. Emptying the field still turns the web password off.
+- **Guessing is slowed down** to about one try every six seconds after the first ten. Your fingerprint and open sessions don't wait for that.
+- If the stored hash is ever lost, the site stays closed to passwords until you set a new one. Your fingerprint still opens it.
+- The settings page now hides the password and the AI keys.
+
 ## 3.22.0 — Percentages on the month widget, one set of colours, and closing old months
 
 ### Widgets (Android app 1.2.2)
@@ -35,24 +46,4 @@
 ### Wealth → Independence → 2nd pillar
 - **Enter both figures in one place, straight from your Sodra account:** what the pillar is worth, with its date, and what goes back to Sodra. No more adding up the pension company's statement.
 - The card shows what would be paid to you, to check against Sodra's own figure. The value also updates the pension's balance.
-
-## 3.19.0 — Cash by job, your money rules, honest wish-list dates and the 2nd pillar
-
-### Emergency fund
-- **Money that already has a job no longer counts.** What your funds hold, the income tax building up for spring and a mortgage reserve come off, each on its own line. The months read lower than before; the cash is the same.
-- Set a mortgage reserve on the card, among your cash or at a broker, and see how many payments it covers.
-
-### Plan → Rules (new)
-- **Your own money rules, checked against today's figures**, with your limits and a switch for each: most in one stock, single stocks and crypto as a share, taking the capital out of a winner, investing every month, the bank-only buffer, spending inside the plan, no month in the red.
-- Home says a broken rule once. "Seen" keeps it quiet until it gets a tenth worse.
-
-### Wish list
-- **Dates come from your plan forecast**, not the average of the last six months, after the emergency fund and all money with a job.
-- When the plan leaves nothing, it says so, and says how much more a month would do it.
-
-### Wealth → Independence → 2nd pillar (new)
-- **Staying beside leaving**, while leaving is allowed (until 31 December 2027): the cash, the Sodra points and what each is worth a month from 65. It needs one number from your pension statement. It compares; it doesn't pick.
-
-### Fixes
-- A recurring item marked "not recurring" now also leaves the subscription audit, the price-rise list, renewal alerts and the forecast.
 
