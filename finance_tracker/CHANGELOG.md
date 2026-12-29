@@ -1,5 +1,20 @@
 # Changelog
 
+## 3.24.0 — One clear warning before cash runs short
+
+### Home, the bell and Plan → Cash
+- **All three now say the same sentence:** how much you would be short, on which day, when cash is back above the line, and whether another dip follows.
+- **Red only when cash would really run out.** Dipping under your emergency floor is a quiet note on the payday card and in the bell.
+- **The calendar looks 90 days ahead** instead of 60, so the low point before the salary after next shows too.
+
+### The calendar's figures
+- **Fixed costs and savings follow the steps in your budget.** A line that goes up from January is taken off at the new amount from January; the calendar used to repeat the last payment.
+- **Every planned one-off counts.** Those under €250 used to be left out.
+- **A one-off with only a month is taken off on the 1st**, not the 15th, because it could be paid any day. Give it a date to place it exactly.
+- **What a line has already paid this month isn't taken off again** while another payment on the same line is still open.
+- **Small bills on a fixed line no longer lower the everyday figure**, which made cash look higher than it would be.
+- A bill on the 31st now falls on February's last day instead of skipping to March.
+
 ## 3.23.1 — The web password is stored as a hash
 
 **After updating:** choose a new web password in the add-on's settings (Configuration → Web password), save and restart. The old one was kept as plain text in Home Assistant's settings and in its earlier backups. Every device is signed out once; your fingerprint and PIN stay as they are.
@@ -40,10 +55,4 @@
 - **An assistant connected with read and write access can save the 2nd pillar's two figures**: its value on a day and what goes back to Sodra. Saving the value also updates the pension's balance. It can't change any other balance, and read-only connections can't save anything.
 - Ask CFO now also asks before changing a trip's dates.
 - Reconnect the connector in your AI app if the new tool doesn't show up.
-
-## 3.20.0 — The 2nd pillar page takes Sodra's own figures
-
-### Wealth → Independence → 2nd pillar
-- **Enter both figures in one place, straight from your Sodra account:** what the pillar is worth, with its date, and what goes back to Sodra. No more adding up the pension company's statement.
-- The card shows what would be paid to you, to check against Sodra's own figure. The value also updates the pension's balance.
 
