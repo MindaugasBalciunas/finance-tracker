@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.25.1 — Investment returns and sync work again, security updates
+
+- **Investments:** the portfolio's return and its history showed an error whenever you held anything in dollars, since 3.19.0. Both work again.
+- **Sync** stopped with an error at its last steps for the same reason: updating the value of stocks at a broker without a live connection, and noting the day's forecast. It now finishes.
+- **System packages in the add-on** now get their latest security fixes with every release. This one brings fixes for three of them (busybox, musl and zlib).
+- **The libraries behind AI app access, bank sign-in and passwords** are updated to current versions. Nothing changes in how you use the app.
+
 ## 3.25.0 — What a usual month costs, per category
 
 ### Insights → Trends
@@ -47,21 +54,4 @@
 - **Guessing is slowed down** to about one try every six seconds after the first ten. Your fingerprint and open sessions don't wait for that.
 - If the stored hash is ever lost, the site stays closed to passwords until you set a new one. Your fingerprint still opens it.
 - The settings page now hides the password and the AI keys.
-
-## 3.22.0 — Percentages on the month widget, one set of colours, and closing old months
-
-### Widgets (Android app 1.2.2)
-- **This month** shows each part's share of your income next to its amount. Where there is room it also shows what you average a day, and the three budget lines closest to their limit. Small sizes show the shares alone.
-- Spending charts are orange and saving charts green on every widget. Budget bars stay blue until they near their limit.
-
-### Same names and colours on every page
-- **Fixed is amber, saving green, spending orange, money in funds a faded green and income blue** on Home, Plan, Insights and Wealth. Insights now also says Fixed where it said bills or obligations.
-- Plan's "Actual so far" bars use the same colours, and still turn green when done, amber when ahead of the month and red when over.
-- Last month's spending is a fainter orange, and what your investments are worth is violet.
-- Plan and Home use the same words when the fund set-asides won't all happen.
-
-### AI connections
-- **Ask CFO, or an assistant connected with read and write access, can close finished months, several at once**, instead of you opening each one in Insights → Review. It tells you which steps were still open. Closing only marks the month; no payment, balance or budget changes, and "Read the review" and "Rebalance the plan" stay yours to tick.
-- The month in progress can't be closed.
-- Reconnect the connector in your AI app if the new tools don't show up.
 
