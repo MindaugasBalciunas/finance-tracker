@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.25.0 — What a usual month costs, per category
+
+### Insights → Trends
+- **New card under the chart:** the average and median month, the highest and the lowest, for all spending or the category you pick (Food breakdown, for example). Tap the highest or lowest month for its payments.
+- **When one month pulls the average up**, it also shows the average without that month.
+- **This month so far**, against the median month.
+- **Each subcategory's** average, median and share. Tap one for its payments.
+- Only complete months count, so a month that has just begun doesn't lower the figures.
+
+## 3.24.1 — Salary that comes early counts for the right month
+
+**After updating:** nothing to set. With "Month it arrives" chosen in Plan → Settings → Salary timing, pay that lands up to two weeks before the next payday now counts in that payday's month.
+
+### Emergency fund and cash
+- **Fixed: a hugely negative emergency fund and a false "savings fall short" warning** after pay arrived in the last days of a month. What was left of that month was taken as daily spending for every day until the next payday.
+- **Cash until payday now plans your usual day**, and never more than that.
+- When payday is more than a month away, fixed costs are taken off for each month until then, at that month's amount. Bills of €250 or more come on top of the usual day.
+
+### Months, plan and forecasts
+- **January's pay that comes at the end of December is January's income** on Home, Cash flow, Plan, the month review and in the Ledger's month totals. December no longer shows two salaries, nor January none. Income tax still goes by the day it was paid.
+- **Forecasts and the cash calendar no longer pay the same salary again** in January, and the next payday brings one salary, not two.
+
 ## 3.24.0 — One clear warning before cash runs short
 
 ### Home, the bell and Plan → Cash
@@ -42,17 +64,4 @@
 - **Ask CFO, or an assistant connected with read and write access, can close finished months, several at once**, instead of you opening each one in Insights → Review. It tells you which steps were still open. Closing only marks the month; no payment, balance or budget changes, and "Read the review" and "Rebalance the plan" stay yours to tick.
 - The month in progress can't be closed.
 - Reconnect the connector in your AI app if the new tools don't show up.
-
-## 3.21.1 — The same names in the app and the widgets
-
-- **This month widget:** Bills, Saved and Funds are now Fixed, Saving and In funds, as in the app, and spending is orange as on Plan. The day's amount keeps its cents, and the forecast usually ends with how much over or left.
-- **Home:** the salary card uses Plan's names too: Fixed, Saving, In funds, Left to spend.
-- The widget changes come with Android app 1.2.1.
-
-## 3.21.0 — An assistant can enter your Sodra figures
-
-### AI connections
-- **An assistant connected with read and write access can save the 2nd pillar's two figures**: its value on a day and what goes back to Sodra. Saving the value also updates the pension's balance. It can't change any other balance, and read-only connections can't save anything.
-- Ask CFO now also asks before changing a trip's dates.
-- Reconnect the connector in your AI app if the new tool doesn't show up.
 
