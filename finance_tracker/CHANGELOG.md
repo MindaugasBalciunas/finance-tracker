@@ -1,5 +1,34 @@
 # Changelog
 
+## 3.26.0 — Figures that agree with each other
+
+**After updating:** nothing to set. Investment costs switch to each purchase day's exchange rate within a few minutes, once the past rates are read. Several figures change because they were wrong before, most of all the emergency fund and the independence date.
+
+### Cash until payday and the emergency fund
+- **Planned one-offs due before payday now count.** A trip's balance was in the calendar on the same page, but not in the suggested top-ups or the emergency fund. What the trip's fund already holds isn't held back twice.
+- **Months of emergency fund are rounded down everywhere.** Two pages could show a different tenth.
+
+### Investments
+- **What you paid is in the euros of the day you paid it.** Purchases in dollars were converted at today's rate, which hid what the currency did to you. This changes cost, unrealised and realised gain, the chart, yearly returns, the money rule on the size of one stock, and the tax estimate.
+- **A holding's gain is in euros**, with the gain by share price under it.
+
+### Independence and goals
+- **Mortgage principal no longer counts as money invested toward independence.** It goes into the house. The date and the liquid milestones move later.
+- **Wish list:** a trip's planned one-offs were taken off its fund twice, so a covered trip could read as short.
+
+### Forecast and stress test
+- **The current month takes only the remaining days' share of each budget**, not all that is left of it.
+- **The stress test says when the plan runs out of cash with no crisis at all.**
+
+### Smaller fixes
+- Summary no longer flags a budget because of a one-off planned this month.
+- Recurring shows the new amount when a budget line changes it from next month.
+- A car's untagged costs are a line of their own, and every link opens the figure it stands beside.
+- Month review says its comparison is with the six months before.
+- Fun facts: the salary is no longer a first partial pay, and pay that comes early isn't next year's.
+- Trips no longer offers "Trip's over" for one still ahead.
+- The rate reset counts whole days, Taxes names the month the forecast uses, and Merchant logos fits a phone.
+
 ## 3.25.1 — Investment returns and sync work again, security updates
 
 - **Investments:** the portfolio's return and its history showed an error whenever you held anything in dollars, since 3.19.0. Both work again.
@@ -43,15 +72,4 @@
 - **What a line has already paid this month isn't taken off again** while another payment on the same line is still open.
 - **Small bills on a fixed line no longer lower the everyday figure**, which made cash look higher than it would be.
 - A bill on the 31st now falls on February's last day instead of skipping to March.
-
-## 3.23.1 — The web password is stored as a hash
-
-**After updating:** choose a new web password in the add-on's settings (Configuration → Web password), save and restart. The old one was kept as plain text in Home Assistant's settings and in its earlier backups. Every device is signed out once; your fingerprint and PIN stay as they are.
-
-### Sign-in
-- **Home Assistant no longer keeps your web password.** The app turns what you type into a hash (Argon2id) when it starts and puts a marker, "saved-as-hash:…", in its place. Neither the settings page nor new backups hold the password any more.
-- To change it, type a new one over the marker, save and restart. That signs out every device. Emptying the field still turns the web password off.
-- **Guessing is slowed down** to about one try every six seconds after the first ten. Your fingerprint and open sessions don't wait for that.
-- If the stored hash is ever lost, the site stays closed to passwords until you set a new one. Your fingerprint still opens it.
-- The settings page now hides the password and the AI keys.
 
